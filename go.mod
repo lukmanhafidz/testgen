@@ -3,12 +3,16 @@ module github.com/lukmanhafidz/testgen
 go 1.25.0
 
 require (
+	andromeda.ottopay.id/ottopoint/ottopoint-orm v1.9.1-0.20260302134659-3e50715d0415
+	andromeda.ottopay.id/ottopoint/ottopoint-shared v1.10.1-0.20260304125334-4b3de66f69c8
+	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/dave/jennifer v1.7.1
 	github.com/gofiber/fiber/v2 v2.45.0
 	github.com/google/uuid v1.6.0
 	github.com/sirupsen/logrus v1.8.1
 	github.com/stretchr/testify v1.11.1
 	go.uber.org/zap v1.21.0
+	gorm.io/driver/postgres v1.3.9
 	gorm.io/gorm v1.23.8
 )
 
@@ -19,6 +23,14 @@ require (
 	github.com/go-playground/locales v0.13.0 // indirect
 	github.com/go-playground/universal-translator v0.17.0 // indirect
 	github.com/go-playground/validator/v10 v10.8.0 // indirect
+	github.com/jackc/chunkreader/v2 v2.0.1 // indirect
+	github.com/jackc/pgconn v1.13.0 // indirect
+	github.com/jackc/pgio v1.0.0 // indirect
+	github.com/jackc/pgpassfile v1.0.0 // indirect
+	github.com/jackc/pgproto3/v2 v2.3.1 // indirect
+	github.com/jackc/pgservicefile v0.0.0-20200714003250-2b9c44734f2b // indirect
+	github.com/jackc/pgtype v1.12.0 // indirect
+	github.com/jackc/pgx/v4 v4.17.0 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
