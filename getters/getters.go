@@ -16,12 +16,13 @@ func GetStructType(filepath string) (*ast.StructType, string) {
 	var structName string
 
 	typeSpec := parser.ParseTypeAST(structType, filepath)
+	if typeSpec == nil {
+		return nil, ""
+	}
 
 	structName = typeSpec.Name.Name
-	// Check if the type is an Interface
-	if _, ok := typeSpec.Type.(*ast.StructType); ok {
-		structType = typeSpec.Type.(*ast.StructType)
-		// fmt.Printf("- %s\n", methodsName)
+	if st, ok := typeSpec.Type.(*ast.StructType); ok {
+		structType = st
 	}
 	return structType, structName
 }
@@ -30,33 +31,55 @@ func GetInterfaceType(filepath string) (*ast.InterfaceType, string) {
 	var interfaceType *ast.InterfaceType
 
 	typeSpec := parser.ParseTypeAST(interfaceType, filepath)
+	if typeSpec == nil {
+		return nil, ""
+	}
 
 	interfaceName := typeSpec.Name.Name
-	// Check if the type is an Interface
-	if _, ok := typeSpec.Type.(*ast.InterfaceType); ok {
-		interfaceType = typeSpec.Type.(*ast.InterfaceType)
-		// fmt.Printf("- %s\n", methodsName)
+	if it, ok := typeSpec.Type.(*ast.InterfaceType); ok {
+		interfaceType = it
 	}
 
 	return interfaceType, interfaceName
 }
 
+func readFieldListTypes(fields *ast.FieldList, result map[string]string) {
+	if fields == nil {
+		return
+	}
+	for _, field := range fields.List {
+		helper.ReadExprType(field.Type, result)
+	}
+}
+
+// GetModelsFromInterface extracts selector types referenced in interface method signatures.
+func GetModelsFromInterface(iface *ast.InterfaceType) map[string]string {
+	result := map[string]string{}
+	if iface == nil || iface.Methods == nil {
+		return result
+	}
+
+	for _, method := range iface.Methods.List {
+		fnType, ok := method.Type.(*ast.FuncType)
+		if !ok {
+			continue
+		}
+		readFieldListTypes(fnType.Params, result)
+		readFieldListTypes(fnType.Results, result)
+	}
+
+	return result
+}
+
 func GetModelsFromUsecase(fn *ast.FuncDecl) map[string]string {
 	result := map[string]string{}
-
-	// params
-	if fn.Type.Params != nil {
-		for _, field := range fn.Type.Params.List {
-			helper.ReadExprType(field.Type, result)
-		}
+	if fn == nil || fn.Type == nil {
+		return result
 	}
 
-	// return values
-	if fn.Type.Results != nil {
-		for _, field := range fn.Type.Results.List {
-			helper.ReadExprType(field.Type, result)
-		}
-	}
+	// params and return values
+	readFieldListTypes(fn.Type.Params, result)
+	readFieldListTypes(fn.Type.Results, result)
 
 	// body
 	if fn.Body != nil {

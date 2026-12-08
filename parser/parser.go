@@ -1,11 +1,16 @@
 package parser
 
 import (
+	"bufio"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 func ParseFileAST(pathDir string) *ast.File {
@@ -67,7 +72,7 @@ func ParseFuncAST(filepath string) []*ast.FuncDecl {
 			return true
 		}
 
-		fmt.Printf("- %s\n", funcSpec.Name)
+		// fmt.Printf("- %s\n", funcSpec.Name)
 
 		result = append(result, funcSpec)
 		return true
@@ -76,21 +81,24 @@ func ParseFuncAST(filepath string) []*ast.FuncDecl {
 	return result
 }
 
-func ParseImportAST(filepath string) map[string]string {
+func ParseImportAST(filePath string) map[string]string {
 	result := map[string]string{}
 
-	node := ParseFileAST(filepath)
+	node := ParseFileAST(filePath)
 	ast.Inspect(node, func(n ast.Node) bool {
 		// Check if the node is a General Declaration (import, const, var, type)
 		if decl, ok := n.(*ast.GenDecl); ok && decl.Tok == token.IMPORT {
 			for _, spec := range decl.Specs {
 				if importSpec, ok := spec.(*ast.ImportSpec); ok {
-					result[importSpec.Path.Value] = ""
+					importPath, err := strconv.Unquote(importSpec.Path.Value)
+					if err != nil {
+						importPath = strings.Trim(importSpec.Path.Value, `"`)
+					}
+					result[importPath] = ""
 					if importSpec.Name != nil {
-						result[importSpec.Path.Value] = importSpec.Name.Name
+						result[importPath] = importSpec.Name.Name
 					}
 				}
-				// fmt.Printf("Import Path: %s\n", importSpec.Path.Value)
 			}
 		}
 		return true
@@ -99,29 +107,48 @@ func ParseImportAST(filepath string) map[string]string {
 	return result
 }
 
-func ParsePackageAST(filepath string) string {
+func ParsePackageAST(filePath string) string {
 	result := ""
 
-	node := ParseFileAST(filepath)
-	ast.Inspect(node, func(n ast.Node) bool {
-		if pkg, ok := n.(*ast.File); ok {
-			result = pkg.Name.Name
-		}
-
-		return true
-	})
+	node := ParseFileAST(filePath)
+	if node != nil && node.Name != nil {
+		result = node.Name.Name
+	}
 
 	return result
 }
 
-func ParseModuleAST(currentDir string) *ast.File {
-	modPath := currentDir + "/go.mod"
-	node := ParseFileAST(modPath)
+// ParseDirPackageName returns the declared package name for non-test Go files in dirPath.
+func ParseDirPackageName(dirPath string) string {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, dirPath, func(info os.FileInfo) bool {
+		return !strings.HasSuffix(info.Name(), "_test.go")
+	}, parser.PackageClauseOnly)
+	if err != nil {
+		return ""
+	}
+	for pkgName := range pkgs {
+		return pkgName
+	}
+	return ""
+}
 
-	ast.Inspect(node, func(n ast.Node) bool {
+// ParseModuleName reads the module path from go.mod in currentDir, falling back to the directory name.
+func ParseModuleName(currentDir string) string {
+	modPath := filepath.Join(currentDir, "go.mod")
+	f, err := os.Open(modPath)
+	if err != nil {
+		return filepath.Base(currentDir)
+	}
+	defer f.Close()
 
-		return true
-	})
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "module ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		}
+	}
 
-	return node
+	return filepath.Base(currentDir)
 }
