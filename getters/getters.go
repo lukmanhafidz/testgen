@@ -2,6 +2,7 @@ package getters
 
 import (
 	"go/ast"
+	"strings"
 
 	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/parser"
@@ -90,6 +91,11 @@ func GetModelsFromUsecase(fn *ast.FuncDecl) map[string]string {
 			case *ast.CompositeLit:
 				helper.ReadExprType(x.Type, result)
 
+			case *ast.ValueSpec:
+				if x.Type != nil {
+					helper.ReadExprType(x.Type, result)
+				}
+
 			case *ast.CallExpr:
 				if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "new" {
 					if len(x.Args) > 0 {
@@ -103,4 +109,38 @@ func GetModelsFromUsecase(fn *ast.FuncDecl) map[string]string {
 	}
 
 	return result
+}
+
+// FindConstructorFunc locates the constructor function returning interfaceName or *structName,
+// or falling back to New*/Initialize*/Init* naming.
+func FindConstructorFunc(funcs []*ast.FuncDecl, interfaceName, structName string) *ast.FuncDecl {
+	for _, fn := range funcs {
+		if fn == nil || fn.Recv != nil || fn.Type == nil || fn.Type.Results == nil {
+			continue
+		}
+		for _, res := range fn.Type.Results.List {
+			expr := res.Type
+			if star, ok := expr.(*ast.StarExpr); ok {
+				expr = star.X
+			}
+			if ident, ok := expr.(*ast.Ident); ok {
+				if (interfaceName != "" && ident.Name == interfaceName) ||
+					(structName != "" && ident.Name == structName) {
+					return fn
+				}
+			}
+		}
+	}
+
+	for _, fn := range funcs {
+		if fn == nil || fn.Recv != nil {
+			continue
+		}
+		name := fn.Name.Name
+		if strings.HasPrefix(name, "New") || strings.HasPrefix(name, "Initialize") || strings.HasPrefix(name, "Init") {
+			return fn
+		}
+	}
+
+	return nil
 }

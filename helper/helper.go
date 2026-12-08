@@ -18,9 +18,26 @@ import (
 )
 
 var (
-	FileName = ""
-	Package  = ""
+	FileName  = ""
+	FileNames []string
+	Package   = ""
 )
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string {
+	return strings.Join(*m, ",")
+}
+
+func (m *multiStringFlag) Set(value string) error {
+	for _, part := range strings.Split(value, ",") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			*m = append(*m, trimmed)
+		}
+	}
+	return nil
+}
 
 func ReadExprType(expr ast.Expr, result map[string]string) {
 
@@ -29,7 +46,7 @@ func ReadExprType(expr ast.Expr, result map[string]string) {
 	case *ast.SelectorExpr:
 		// model.User
 		if pkg, ok := t.X.(*ast.Ident); ok {
-			result[pkg.Name+"."+t.Sel.Name] = "struct"
+			result[pkg.Name+"."+t.Sel.Name] = ""
 		}
 
 	case *ast.StarExpr:
@@ -46,6 +63,16 @@ func ReadExprType(expr ast.Expr, result map[string]string) {
 
 	case *ast.Ellipsis:
 		ReadExprType(t.Elt, result)
+
+	case *ast.IndexExpr:
+		// dto.Response[models.DataHealthCheck]
+		ReadExprType(t.Index, result)
+
+	case *ast.IndexListExpr:
+		// Generic[T1, T2]
+		for _, idx := range t.Indices {
+			ReadExprType(idx, result)
+		}
 	}
 }
 
@@ -82,6 +109,50 @@ var excludedNonModelSuffixes = []string{
 	"/mocks",
 	"/helper",
 	"/helpers",
+}
+
+var excludedLibNames = map[string]bool{
+	"assert":           true,
+	"bytes":            true,
+	"common":           true,
+	"constant":         true,
+	"constantInternal": true,
+	"constantShared":   true,
+	"constants":        true,
+	"context":          true,
+	"errors":           true,
+	"errz":             true,
+	"fiber":            true,
+	"fmt":              true,
+	"gorm":             true,
+	"helper":           true,
+	"helpers":          true,
+	"http":             true,
+	"io":               true,
+	"json":             true,
+	"logrus":           true,
+	"math":             true,
+	"mock":             true,
+	"mocks":            true,
+	"os":               true,
+	"repository":       true,
+	"require":          true,
+	"sort":             true,
+	"sql":              true,
+	"strconv":          true,
+	"strings":          true,
+	"sync":             true,
+	"testing":          true,
+	"time":             true,
+	"utils":            true,
+	"uuid":             true,
+	"zap":              true,
+	"zerolog":          true,
+}
+
+// IsExcludedLibraryName reports whether an unresolved package identifier belongs to a stdlib, library, or helper package.
+func IsExcludedLibraryName(pkgName string) bool {
+	return excludedLibNames[pkgName]
 }
 
 // IsExcludedLibrary reports whether an import path is a stdlib, third-party library, or non-model package.
@@ -150,36 +221,57 @@ func GenerateInit(models map[string]string) []jen.Code {
 	var body []jen.Code
 
 	for _, full := range sortedModelKeys(models) {
-		pkg := models[full]
+		importPath := models[full]
 		part := strings.Split(full, ".")
 		if len(part) < 2 {
 			continue
 		}
+		pkg := part[0]
 		name := part[1]
 
 		varName := "mock" + name
 
-		body = append(body,
-			jen.Id(varName).Op("=").Qual(pkg, name).Op("{}"),
-		)
+		if importPath != "" {
+			body = append(body,
+				jen.Id(varName).Op("=").Qual(importPath, name).Op("{}"),
+			)
+		} else {
+			body = append(body,
+				jen.Id(varName).Op("=").Id(pkg).Dot(name).Op("{}"),
+			)
+		}
 	}
 
 	return body
 }
 
-func GetFilePath() string {
-	flag.StringVar(&FileName, "filename", "", "name of a usecase file")
-	flag.StringVar(&Package, "package", "", "package of a usecase file")
+// GetFilePaths parses -package and -filename (supports comma-separated or repeated flags) and returns full file paths.
+func GetFilePaths() []string {
+	var filenames multiStringFlag
+	flag.Var(&filenames, "filename", "name(s) of usecase file(s), comma-separated or repeated")
+	flag.StringVar(&Package, "package", "", "package directory of the usecase file(s)")
 	flag.Parse()
 
-	if FileName == "" {
+	if len(filenames) == 0 {
 		log.Fatal("flag filename not found")
 	}
 	if Package == "" {
 		log.Fatal("flag package not found")
 	}
 
-	return filepath.Join(Package, FileName)
+	FileNames = filenames
+	FileName = filenames[0]
+
+	paths := make([]string, 0, len(filenames))
+	for _, name := range filenames {
+		paths = append(paths, filepath.Join(Package, name))
+	}
+	return paths
+}
+
+func GetFilePath() string {
+	paths := GetFilePaths()
+	return paths[0]
 }
 func GenerateTx(tx *gorm.DB) (*gorm.DB, sqlmock.Sqlmock) {
 	if constants.MODE == constants.MODE_UNIT_TEST {
