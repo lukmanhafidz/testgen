@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"log"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/lukmanhafidz/testgen/getters"
@@ -16,7 +18,8 @@ import (
 
 func main() {
 	var structFields, modelsPtr, interfaceFuncs, resultsFunc, usecaseParams []jen.Code
-	var structName, mainPkg string
+	var hasGormDB bool
+	var dbVarName string
 	funcReturn := jen.Dict{}
 
 	filePath := helper.GetFilePath()
@@ -26,70 +29,79 @@ func main() {
 		log.Fatal(err)
 	}
 
-	currentDirParts := strings.Split(currentDir, "/")
-	mainPkg = currentDirParts[len(currentDirParts)-1]
+	mainPkg := parser.ParseModuleName(currentDir)
 	usecasePkg := parser.ParsePackageAST(filePath)
+	usecasePkgPath := strings.Trim(filepath.ToSlash(helper.Package), "/")
+	if usecasePkgPath == "" || usecasePkgPath == "." {
+		usecasePkgPath = usecasePkg
+	}
+	usecaseImportPath := mainPkg + "/" + usecasePkgPath
 
-	f := jen.NewFile("tests")
-	f.Add()
+	usecaseFile := jen.NewFile("tests")
+	testFile := jen.NewFile("tests")
 
 	mocksPath := mainPkg + "/mocks"
+	helperPath := mainPkg + "/helper"
+	constantsPath := mainPkg + "/constants"
 
-	structType, structTypeName := getters.GetStructType(filePath)
-	structName = structTypeName
+	structType, structName := getters.GetStructType(filePath)
+	if structType == nil {
+		log.Fatalf("no struct type found in %s", filePath)
+	}
 	if strings.Contains(structName, "Usecase") {
 		structName = strings.ReplaceAll(structName, "Usecase", "TestRepo")
 	}
 
 	for _, structVar := range structType.Fields.List {
-		dataType := ""
-		if structDataType, ok := structVar.Type.(*ast.StarExpr); ok { //Pointer Struct
-			selectorStruct := structDataType.X.(*ast.SelectorExpr)
-			dataType = "*" + selectorStruct.X.(*ast.Ident).Name + "." + selectorStruct.Sel.Name
-
-		} else if structDataType, ok := structVar.Type.(*ast.SelectorExpr); ok {
-			selectorStruct := structDataType.X.(*ast.Ident)
-			dataType = selectorStruct.Name + "." + structDataType.Sel.Name
+		pkgAlias, typeName := extractSelector(structVar.Type)
+		if typeName == "" {
+			continue
 		}
 
-		dataTypeStr := strings.Split(dataType, ".")
-		if string(dataTypeStr[1][0]) == "I" && !strings.Contains(dataTypeStr[1], "Usecase") {
-			structFields = append(structFields, jen.
-				Id(structVar.Names[0].Name).
-				Op("*").
-				Qual(mocksPath, dataTypeStr[1]))
+		for _, fieldIdent := range structVar.Names {
+			fieldName := fieldIdent.Name
+			if strings.HasPrefix(typeName, "I") {
+				structFields = append(structFields, jen.
+					Id(fieldName).
+					Op("*").
+					Qual(mocksPath, typeName))
 
-			modelsPtr = append(modelsPtr, jen.
-				Id(structVar.Names[0].Name).
-				Op(":=").
-				Id("new").
-				Params(jen.Qual(mocksPath, dataTypeStr[1])).
-				Line())
+				modelsPtr = append(modelsPtr, jen.
+					Id(fieldName).
+					Op(":=").
+					Id("new").
+					Params(jen.Qual(mocksPath, typeName)).
+					Line())
 
-			funcReturn[jen.Id(structVar.Names[0].Name)] = jen.Id(structVar.Names[0].Name)
+				funcReturn[jen.Id(fieldName)] = jen.Id(fieldName)
 
-			usecaseParams = append(usecaseParams, jen.
-				Id(structTypeName+"Test").
-				Dot(structVar.Names[0].Name))
-
-		} else {
-			usecaseParams = append(usecaseParams, jen.Id(structVar.Names[0].Name))
+				usecaseParams = append(usecaseParams, jen.
+					Id(structName+"Test").
+					Dot(fieldName))
+			} else {
+				if pkgAlias == "gorm" && typeName == "DB" {
+					hasGormDB = true
+					dbVarName = fieldName
+				}
+				usecaseParams = append(usecaseParams, jen.Id(fieldName))
+			}
 		}
 	}
 
-	f.Type().
-		Id(structName).
-		Struct(structFields...)
-
-	funcDecl := new(ast.FuncDecl)
+	var funcConsDecl *ast.FuncDecl
 	funcTypes := getters.GetFuncType(filePath)
 
 	usecaseModelMap := map[string]string{}
-	importAliasMap := map[string]bool{}
+
+	interfaceType, interfaceName := getters.GetInterfaceType(filePath)
+	if interfaceType == nil {
+		log.Fatalf("no interface type found in %s", filePath)
+	}
+	mergeModelMap(usecaseModelMap, getters.GetModelsFromInterface(interfaceType))
 
 	for _, funcs := range funcTypes {
-		if strings.Contains(funcs.Name.Name, "New") {
-			funcDecl = funcs
+		if strings.HasPrefix(funcs.Name.Name, "New") {
+			funcConsDecl = funcs
 			continue
 		}
 
@@ -98,55 +110,31 @@ func main() {
 			continue
 		}
 
-		usecaseModels := getters.GetModelsFromUsecase(funcs)
-		for modelPkg, modelType := range usecaseModels {
-			if _, ok := usecaseModelMap[modelPkg]; !ok {
-				usecaseModelMap[modelPkg] = modelType
-			}
-		}
+		mergeModelMap(usecaseModelMap, getters.GetModelsFromUsecase(funcs))
 	}
 
-	for modelPkg := range usecaseModelMap {
-		pkgName := modelPkg
-		if strings.Contains(modelPkg, ".") {
-			pkgName = strings.Split(modelPkg, ".")[0]
-		}
-
-		usecaseImports := parser.ParseImportAST(filePath)
-		for importPath, importAlias := range usecaseImports {
-			importPath = strings.Trim(importPath, `\"`)
-
-			if importAlias != "" {
-				importAliasMap[importAlias] = true
-			}
-
-			if importAlias == pkgName {
-				f.ImportAlias(importPath, importAlias)
-				usecaseModelMap[modelPkg] = importPath
-
-			} else if strings.Contains(importPath, pkgName) && !importAliasMap[importAlias] {
-				f.ImportAlias(importPath, pkgName)
-				usecaseModelMap[modelPkg] = importPath
-				break
-			}
-		}
+	if funcConsDecl == nil {
+		log.Fatalf("no constructor function (New*) found in %s", filePath)
 	}
 
-	// log.Println(usecaseModelMap) //log for debug
-	f.Var().Defs(helper.GenerateMockVars(usecaseModelMap)...)
+	usecaseImports := parser.ParseImportAST(filePath)
+	resolveModelImports(usecaseModelMap, usecaseImports, mainPkg, currentDir, usecaseFile, testFile)
 
-	f.Func().
-		Id("initNewData").
-		Params().
-		Block(helper.GenerateInit(usecaseModelMap)...).
-		Line()
-
-	constructName := funcDecl.Name.Name + "TestRepo"
-	if strings.Contains(funcDecl.Name.Name, "Usecase") {
-		constructName = strings.ReplaceAll(funcDecl.Name.Name, "Usecase", "TestRepo")
+	// 1. Build tests/usecase_test.go
+	if len(usecaseModelMap) > 0 {
+		usecaseFile.Var().Defs(helper.GenerateMockVars(usecaseModelMap)...)
 	}
 
-	f.Func().
+	usecaseFile.Type().
+		Id(structName).
+		Struct(structFields...)
+
+	constructName := funcConsDecl.Name.Name + "TestRepo"
+	if strings.Contains(funcConsDecl.Name.Name, "Usecase") {
+		constructName = strings.ReplaceAll(funcConsDecl.Name.Name, "Usecase", "TestRepo")
+	}
+
+	usecaseFile.Func().
 		Id(constructName).
 		Params().
 		Op("*").
@@ -160,9 +148,15 @@ func main() {
 		).
 		Line()
 
-	interfaceType, interfaceName := getters.GetInterfaceType(filePath)
+	initFuncName := fmt.Sprintf("init%sData", funcConsDecl.Name.Name)
+
 	for _, methodList := range interfaceType.Methods.List {
-		methodName := "Test" + methodList.Names[0].Name
+		if len(methodList.Names) == 0 {
+			continue
+		}
+		methodIdent := methodList.Names[0].Name
+		methodName := "Test" + methodIdent
+
 		interfaceFuncs = append(interfaceFuncs, jen.
 			Line().
 			Func().
@@ -172,59 +166,191 @@ func main() {
 				Id(structName)).
 			Id(methodName).
 			Params(jen.Id("t").Op("*").Qual("testing", "T"),
-				jen.Id("usecase").Qual(mainPkg+"/"+usecasePkg, interfaceName)).
+				jen.Id("usecase").Qual(usecaseImportPath, interfaceName)).
 			Bool().
 			Block(
+				jen.Id(initFuncName).Params(),
 				jen.Id("result").Op(":=").True(),
 				jen.Return(jen.Id("result"))))
 
-		resultName := "test" + methodList.Names[0].Name + "Result"
+		resultName := "test" + methodIdent + "Result"
 		testFunc := jen.Statement{jen.
 			Id(resultName).
 			Op(":=").
-			Id(structTypeName+"Test").
+			Id(structName + "Test").
 			Dot(methodName).
-			Params(jen.Id("t"), jen.Id(structTypeName)).
+			Params(jen.Id("t"), jen.Id(structName)).
 			Line().
 			Qual("github.com/stretchr/testify/assert", "Equal").
 			Params(
 				jen.Id("t"),
 				jen.True(),
-				jen.Id(resultName)).
-			Line().
-			Id("initNewData").
-			Params()}
+				jen.Id(resultName))}
 
 		resultsFunc = append(resultsFunc, testFunc.Line().Line())
 	}
 
-	usecaseName := strings.ReplaceAll(funcDecl.Name.Name, "New", "Test")
-	f.Func().
+	var testBody []jen.Code
+	if hasGormDB {
+		testBody = append(testBody,
+			jen.Qual(constantsPath, "MODE").Op("=").Qual(constantsPath, "MODE_UNIT_TEST"),
+			jen.List(jen.Id(dbVarName), jen.Id("_")).Op(":=").Qual(helperPath, "GenerateTx").Params(jen.Nil()),
+		)
+	}
+	testBody = append(testBody,
+		jen.Id(structName+"Test").Op(":=").Id(constructName).Params(),
+		jen.Id(structName).Op(":=").Qual(usecaseImportPath, funcConsDecl.Name.Name).Params(usecaseParams...).Line(),
+		jen.Add(resultsFunc...),
+	)
+
+	usecaseName := strings.ReplaceAll(funcConsDecl.Name.Name, "New", "Test")
+	usecaseFile.Func().
 		Id(usecaseName).
 		Params(jen.
 			Id("t").
 			Op("*").
 			Qual("testing", "T")).
-		Block(jen.Id(structTypeName+"Test").Op(":=").Id(constructName).Params(),
-			jen.Id(structTypeName).Op(":=").Qual(mainPkg+"/"+usecasePkg, funcDecl.Name.Name).Params(usecaseParams...).Line(),
-			jen.Add(resultsFunc...))
+		Block(testBody...).
+		Line()
 
-	f.Add(interfaceFuncs...)
+	usecaseFile.Func().
+		Id("MockDBConn").
+		Params(jen.Id("isCommit"), jen.Id("isRollback").Bool()).
+		Op("*").Qual("gorm.io/gorm", "DB").
+		Block(
+			jen.List(jen.Id("db"), jen.Id("sqlMock")).Op(":=").Qual(helperPath, "GenerateTx").Params(jen.Nil()).Line(),
+			jen.If(jen.Id("isCommit")).Block(
+				jen.Id("sqlMock").Dot("ExpectBegin").Params(),
+				jen.Id("sqlMock").Dot("ExpectCommit").Params(),
+			).Else().If(jen.Id("isRollback")).Block(
+				jen.Id("sqlMock").Dot("ExpectBegin").Params(),
+				jen.Id("sqlMock").Dot("ExpectRollback").Params(),
+			).Line(),
+			jen.Return(jen.Id("db")),
+		).
+		Line()
 
-	err = os.Mkdir("tests/", 0755)
-	if err != nil {
-		log.Println(err)
+	usecaseFile.Func().
+		Id("RunTest").
+		Params(
+			jen.Id("t").Op("*").Qual("testing", "T"),
+			jen.Id("name").String(),
+			jen.Id("fn").Func().Params(jen.Id("t").Op("*").Qual("testing", "T")),
+		).
+		Block(
+			jen.Id("t").Dot("Helper").Params().Line(),
+			jen.If(jen.Op("!").Id("t").Dot("Run").Params(jen.Id("name"), jen.Id("fn"))).Block(
+				jen.Id("t").Dot("FailNow").Params(),
+			),
+		)
+
+	// 2. Build tests/<filename>_test.go
+	testFile.Add(interfaceFuncs...)
+
+	testFile.Func().
+		Id(initFuncName).
+		Params().
+		Block(helper.GenerateInit(usecaseModelMap)...).
+		Line()
+
+	if err := os.MkdirAll("tests", 0755); err != nil {
+		log.Fatal(err)
 	}
 
-	fileName := strings.Trim(helper.FileName, ".go")
-	err = f.Save("tests/" + fileName + "_test.go")
-	if err != nil {
-		fmt.Printf("error: %v", err)
+	if err := usecaseFile.Save(filepath.Join("tests", "usecase_test.go")); err != nil {
+		log.Fatalf("error saving usecase_test.go: %v", err)
+	}
+
+	fileName := strings.TrimSuffix(helper.FileName, ".go")
+	if err := testFile.Save(filepath.Join("tests", fileName+"_test.go")); err != nil {
+		log.Fatalf("error saving %s_test.go: %v", fileName, err)
 	}
 }
 
-/*TODO:
-- implement usecase
-- scan usecase without naming
-- faker data
-*/
+func extractSelector(expr ast.Expr) (string, string) {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	if sel, ok := expr.(*ast.SelectorExpr); ok {
+		if pkgIdent, ok := sel.X.(*ast.Ident); ok {
+			return pkgIdent.Name, sel.Sel.Name
+		}
+	}
+	return "", ""
+}
+
+func mergeModelMap(dst, src map[string]string) {
+	for k, v := range src {
+		if _, exists := dst[k]; !exists {
+			dst[k] = v
+		}
+	}
+}
+
+func resolveModelImports(
+	usecaseModelMap map[string]string,
+	usecaseImports map[string]string,
+	mainPkg, currentDir string,
+	files ...*jen.File,
+) {
+	importAliasMap := map[string]bool{}
+	for _, importAlias := range usecaseImports {
+		if importAlias != "" {
+			importAliasMap[importAlias] = true
+		}
+	}
+
+	for modelKey := range usecaseModelMap {
+		parts := strings.Split(modelKey, ".")
+		if len(parts) < 2 {
+			delete(usecaseModelMap, modelKey)
+			continue
+		}
+		pkgName := parts[0]
+
+		matchedPath := ""
+		matchedAlias := ""
+
+		for importPath, importAlias := range usecaseImports {
+			if importAlias == pkgName {
+				matchedPath = importPath
+				matchedAlias = importAlias
+				break
+			}
+		}
+
+		if matchedPath == "" {
+			for importPath, importAlias := range usecaseImports {
+				if importAlias != "" {
+					continue
+				}
+				importPkg := path.Base(importPath)
+				if importPkg == pkgName && !importAliasMap[pkgName] {
+					matchedPath = importPath
+					break
+				}
+				if strings.HasPrefix(importPath, mainPkg+"/") {
+					relDir := strings.TrimPrefix(importPath, mainPkg+"/")
+					if parser.ParseDirPackageName(filepath.Join(currentDir, filepath.FromSlash(relDir))) == pkgName {
+						matchedPath = importPath
+						break
+					}
+				}
+			}
+		}
+
+		if matchedPath == "" || helper.IsExcludedLibrary(matchedPath) {
+			delete(usecaseModelMap, modelKey)
+			continue
+		}
+
+		usecaseModelMap[modelKey] = matchedPath
+		for _, f := range files {
+			if matchedAlias != "" {
+				f.ImportAlias(matchedPath, matchedAlias)
+			} else {
+				f.ImportName(matchedPath, pkgName)
+			}
+		}
+	}
+}
