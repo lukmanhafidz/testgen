@@ -53,6 +53,21 @@ func readFieldListTypes(fields *ast.FieldList, result map[string]string) {
 	}
 }
 
+// GetInterfaceMethodModels extracts selector types referenced in a single interface method signature.
+func GetInterfaceMethodModels(method *ast.Field) map[string]string {
+	result := map[string]string{}
+	if method == nil {
+		return result
+	}
+	fnType, ok := method.Type.(*ast.FuncType)
+	if !ok {
+		return result
+	}
+	readFieldListTypes(fnType.Params, result)
+	readFieldListTypes(fnType.Results, result)
+	return result
+}
+
 // GetModelsFromInterface extracts selector types referenced in interface method signatures.
 func GetModelsFromInterface(iface *ast.InterfaceType) map[string]string {
 	result := map[string]string{}
@@ -61,12 +76,9 @@ func GetModelsFromInterface(iface *ast.InterfaceType) map[string]string {
 	}
 
 	for _, method := range iface.Methods.List {
-		fnType, ok := method.Type.(*ast.FuncType)
-		if !ok {
-			continue
+		for k, v := range GetInterfaceMethodModels(method) {
+			result[k] = v
 		}
-		readFieldListTypes(fnType.Params, result)
-		readFieldListTypes(fnType.Results, result)
 	}
 
 	return result

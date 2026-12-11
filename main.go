@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"go/ast"
 	"log"
 	"os"
@@ -20,21 +19,25 @@ func main() {
 	FilePaths := helper.GetFilePaths()
 	cfg := loadGenConfig(FilePaths[0])
 	bundle := scanUsecaseFiles(FilePaths)
+	parser.ResolveConfigImports(&cfg, bundle.MergedImports)
 
 	usecaseFile := jen.NewFile("tests")
 	repo := parser.BuildRepoMetadata(bundle, cfg, usecaseFile)
 	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo)
 
 	allOutputFiles := helper.CollectOutputFiles(usecaseFile, methodFileOrder, methodTestFiles, cfg)
-	parser.ResolveModelImports(bundle.UsecaseModelMap, bundle.ModelSourceFile, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, allOutputFiles...)
+	bundle.ModelVars = parser.ResolveModelImports(bundle.ModelVars, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, allOutputFiles...)
 
 	if err := os.MkdirAll("tests", 0755); err != nil {
+		log.Fatal(err)
+	}
+	if err := helper.GenerateTestHelperFile(); err != nil {
 		log.Fatal(err)
 	}
 	if err := parser.WriteUsecaseTestFile(cfg, bundle, repo, resultsFunc, usecaseFile); err != nil {
 		log.Fatalf("error saving usecase_test.go: %v", err)
 	}
-	if err := helper.WriteMethodTestFiles(methodFileOrder, methodTestFiles, methodFuncsByOut, bundle.InitFuncName, bundle.UsecaseModelMap); err != nil {
+	if err := helper.WriteMethodTestFiles(methodFileOrder, methodTestFiles, methodFuncsByOut, bundle.InitFuncName, bundle.ModelVars); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -58,8 +61,7 @@ func loadGenConfig(firstFile string) models.GenConfig {
 		UsecasePkg:        UsecasePkg,
 		UsecaseImportPath: MainPkg + "/" + usecasePkgPath,
 		MocksPath:         MainPkg + "/mocks",
-		HelperPath:        MainPkg + "/helper",
-		ConstantsPath:     MainPkg + "/constants",
+		TestHelperPath:    MainPkg + "/tests/helper",
 	}
 }
 
@@ -67,12 +69,11 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 	bundle := &models.UsecaseBundle{
 		FilePaths:         FilePaths,
 		MethodToFile:      map[string]string{},
-		UsecaseModelMap:   map[string]string{},
-		ModelSourceFile:   map[string]string{},
 		FileImportsByPath: map[string]map[string]string{},
 		MergedImports:     map[string]string{},
 	}
 
+	seenVars := map[string]bool{}
 	var allFuncs []*ast.FuncDecl
 	for _, fp := range FilePaths {
 		imports := parser.ParseImportAST(fp)
@@ -95,7 +96,7 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 		for _, fn := range funcs {
 			if fn != nil && fn.Recv != nil {
 				bundle.MethodToFile[fn.Name.Name] = fp
-				helper.MergeModelMap(bundle.UsecaseModelMap, bundle.ModelSourceFile, getters.GetModelsFromUsecase(fn), fp)
+				bundle.ModelVars = helper.AppendModelVars(bundle.ModelVars, seenVars, getters.GetModelsFromUsecase(fn), fp, fn.Name.Name)
 			}
 		}
 	}
@@ -107,7 +108,15 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 		log.Fatalf("no interface type found in %v", FilePaths)
 	}
 
-	helper.MergeModelMap(bundle.UsecaseModelMap, bundle.ModelSourceFile, getters.GetModelsFromInterface(bundle.InterfaceType), FilePaths[0])
+	if bundle.InterfaceType.Methods != nil {
+		for _, method := range bundle.InterfaceType.Methods.List {
+			methodName := ""
+			if len(method.Names) > 0 {
+				methodName = method.Names[0].Name
+			}
+			bundle.ModelVars = helper.AppendModelVars(bundle.ModelVars, seenVars, getters.GetInterfaceMethodModels(method), FilePaths[0], methodName)
+		}
+	}
 
 	bundle.FuncConsDecl = getters.FindConstructorFunc(allFuncs, bundle.InterfaceName, bundle.RawStructName)
 	if bundle.FuncConsDecl == nil {
@@ -116,7 +125,7 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 
 	bundle.StructName = helper.NormalizeStructName(bundle.RawStructName)
 	bundle.ConstructName = parser.BuildConstructName(bundle.FuncConsDecl.Name.Name)
-	bundle.InitFuncName = fmt.Sprintf("init%sData", bundle.FuncConsDecl.Name.Name)
+	bundle.InitFuncName = parser.BuildInitFuncName(bundle.FuncConsDecl.Name.Name)
 
 	return bundle
 }

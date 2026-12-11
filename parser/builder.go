@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/dave/jennifer/jen"
@@ -13,6 +14,17 @@ func BuildConstructName(consName string) string {
 		return strings.ReplaceAll(consName, "Usecase", "TestRepo")
 	}
 	return consName + "TestRepo"
+}
+
+// BuildInitFuncName creates the init-data function name without duplicating "init".
+func BuildInitFuncName(consName string) string {
+	if consName == "" {
+		return "initData"
+	}
+	if strings.Contains(strings.ToLower(consName), "init") {
+		return strings.ToLower(consName[:1]) + consName[1:] + "Data"
+	}
+	return fmt.Sprintf("init%sData", consName)
 }
 
 func BuildRepoMetadata(bundle *models.UsecaseBundle, cfg models.GenConfig, usecaseFile *jen.File) *models.RepoMetadata {

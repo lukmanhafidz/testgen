@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/dave/jennifer/jen"
@@ -191,27 +192,125 @@ func sortedModelKeys(models map[string]string) []string {
 	return keys
 }
 
-func GenerateMockVars(models map[string]string) []jen.Code {
-	var codes []jen.Code
+// ExtractMethodSuffix extracts up to 2 PascalCase words from a method name.
+func ExtractMethodSuffix(name string) string {
+	trimmed := strings.TrimRight(name, "0123456789")
+	for _, suffix := range []string{"Usecase", "UseCase", "usecase", "TestRepo"} {
+		if strings.HasSuffix(trimmed, suffix) {
+			trimmed = strings.TrimSuffix(trimmed, suffix)
+			break
+		}
+	}
 
-	for _, full := range sortedModelKeys(models) {
-		importPath := models[full]
-		part := strings.Split(full, ".")
+	words := splitIdentifierWords(trimmed)
+	if len(words) == 0 {
+		return ""
+	}
+	if len(words) > 2 {
+		words = words[:2]
+	}
+
+	var out strings.Builder
+	for _, w := range words {
+		runes := []rune(w)
+		runes[0] = unicode.ToUpper(runes[0])
+		out.WriteString(string(runes))
+	}
+	return out.String()
+}
+
+func splitIdentifierWords(s string) []string {
+	var words []string
+	var cur []rune
+	runes := []rune(s)
+
+	for i, r := range runes {
+		if r == '_' || r == '-' || r == '.' || unicode.IsSpace(r) {
+			if len(cur) > 0 {
+				words = append(words, string(cur))
+				cur = nil
+			}
+			continue
+		}
+		if len(cur) > 0 && unicode.IsUpper(r) {
+			prev := cur[len(cur)-1]
+			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				words = append(words, string(cur))
+				cur = nil
+			}
+		}
+		cur = append(cur, r)
+	}
+	if len(cur) > 0 {
+		words = append(words, string(cur))
+	}
+	return words
+}
+
+// BuildMockVarName builds the mock variable name, appending the usecase suffix unless already present.
+func BuildMockVarName(typeName, usecaseSuffix string) string {
+	if usecaseSuffix == "" || strings.Contains(strings.ToLower(typeName), strings.ToLower(usecaseSuffix)) {
+		return "mock" + typeName
+	}
+	return "mock" + typeName + usecaseSuffix
+}
+
+// AppendModelVars builds deduplicated ModelVar entries using the method name suffix.
+func AppendModelVars(
+	existing []models.ModelVar,
+	seen map[string]bool,
+	rawModels map[string]string,
+	sourceFile, methodName string,
+) []models.ModelVar {
+	suffix := ExtractMethodSuffix(methodName)
+	for _, modelKey := range sortedModelKeys(rawModels) {
+		part := strings.Split(modelKey, ".")
 		if len(part) < 2 {
 			continue
 		}
-		pkg := part[0]
-		name := part[1]
+		pkgName := part[0]
+		typeName := part[1]
+		varName := BuildMockVarName(typeName, suffix)
+		if seen[varName] {
+			continue
+		}
+		seen[varName] = true
+		existing = append(existing, models.ModelVar{
+			VarName:    varName,
+			ModelKey:   modelKey,
+			PkgName:    pkgName,
+			TypeName:   typeName,
+			SourceFile: sourceFile,
+			MethodName: methodName,
+		})
+	}
+	return existing
+}
 
-		varName := "mock" + name
+func sortModelVars(modelVars []models.ModelVar) []models.ModelVar {
+	sorted := make([]models.ModelVar, len(modelVars))
+	copy(sorted, modelVars)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].ModelKey != sorted[j].ModelKey {
+			return sorted[i].ModelKey < sorted[j].ModelKey
+		}
+		return sorted[i].VarName < sorted[j].VarName
+	})
+	return sorted
+}
 
-		if importPath != "" {
+func GenerateMockVars(modelVars []models.ModelVar) []jen.Code {
+	var codes []jen.Code
+
+	for _, mv := range sortModelVars(modelVars) {
+		if mv.ImportPath != "" {
 			codes = append(codes,
-				jen.Id(varName).Qual(importPath, name),
+				jen.Id(mv.VarName).Qual(mv.ImportPath, mv.TypeName),
 			)
 		} else {
 			codes = append(codes,
-				jen.Id(varName).Id(pkg).Dot(name),
+				jen.Id(mv.VarName).Id(mv.PkgName).Dot(mv.TypeName),
 			)
 		}
 	}
@@ -219,28 +318,35 @@ func GenerateMockVars(models map[string]string) []jen.Code {
 	return codes
 }
 
-func GenerateInit(models map[string]string) []jen.Code {
+func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 	var body []jen.Code
+	var methodOrder []string
+	grouped := map[string][]models.ModelVar{}
 
-	for _, full := range sortedModelKeys(models) {
-		importPath := models[full]
-		part := strings.Split(full, ".")
-		if len(part) < 2 {
-			continue
+	for _, mv := range modelVars {
+		if _, exists := grouped[mv.MethodName]; !exists {
+			methodOrder = append(methodOrder, mv.MethodName)
 		}
-		pkg := part[0]
-		name := part[1]
+		grouped[mv.MethodName] = append(grouped[mv.MethodName], mv)
+	}
 
-		varName := "mock" + name
-
-		if importPath != "" {
-			body = append(body,
-				jen.Id(varName).Op("=").Qual(importPath, name).Op("{}"),
-			)
-		} else {
-			body = append(body,
-				jen.Id(varName).Op("=").Id(pkg).Dot(name).Op("{}"),
-			)
+	for idx, methodName := range methodOrder {
+		if idx > 0 {
+			body = append(body, jen.Line())
+		}
+		if methodName != "" {
+			body = append(body, jen.Comment(methodName))
+		}
+		for _, mv := range sortModelVars(grouped[methodName]) {
+			if mv.ImportPath != "" {
+				body = append(body,
+					jen.Id(mv.VarName).Op("=").Qual(mv.ImportPath, mv.TypeName).Op("{}"),
+				)
+			} else {
+				body = append(body,
+					jen.Id(mv.VarName).Op("=").Id(mv.PkgName).Dot(mv.TypeName).Op("{}"),
+				)
+			}
 		}
 	}
 
@@ -335,24 +441,7 @@ func CollectOutputFiles(
 	return files
 }
 
-func AppendTestHelpers(usecaseFile *jen.File, HelperPath string) {
-	usecaseFile.Func().
-		Id("MockDBConn").
-		Params(jen.Id("isCommit"), jen.Id("isRollback").Bool()).
-		Op("*").Qual("gorm.io/gorm", "DB").
-		Block(
-			jen.List(jen.Id("db"), jen.Id("sqlMock")).Op(":=").Qual(HelperPath, "GenerateTx").Params(jen.Nil()).Line(),
-			jen.If(jen.Id("isCommit")).Block(
-				jen.Id("sqlMock").Dot("ExpectBegin").Params(),
-				jen.Id("sqlMock").Dot("ExpectCommit").Params(),
-			).Else().If(jen.Id("isRollback")).Block(
-				jen.Id("sqlMock").Dot("ExpectBegin").Params(),
-				jen.Id("sqlMock").Dot("ExpectRollback").Params(),
-			).Line(),
-			jen.Return(jen.Id("db")),
-		).
-		Line()
-
+func AppendTestHelpers(usecaseFile *jen.File) {
 	usecaseFile.Func().
 		Id("RunTest").
 		Params(
@@ -368,12 +457,73 @@ func AppendTestHelpers(usecaseFile *jen.File, HelperPath string) {
 		)
 }
 
+// GenerateTestHelperFile generates tests/helper/helper.go directly with MockDBConn.
+func GenerateTestHelperFile() error {
+	dstDir := filepath.Join("tests", "helper")
+	if err := os.MkdirAll(dstDir, 0755); err != nil {
+		return fmt.Errorf("create %s: %w", dstDir, err)
+	}
+
+	sqlmockPkg := "github.com/DATA-DOG/go-sqlmock"
+	postgresPkg := "gorm.io/driver/postgres"
+	gormPkg := "gorm.io/gorm"
+
+	f := jen.NewFile("testhelper")
+	f.ImportName(sqlmockPkg, "sqlmock")
+	f.ImportName(postgresPkg, "postgres")
+	f.ImportName(gormPkg, "gorm")
+
+	f.Func().
+		Id("MockDBConn").
+		Params(
+			jen.Id("db").Op("*").Qual(gormPkg, "DB"),
+			jen.Id("isCommit"),
+			jen.Id("isRollback").Bool(),
+		).
+		Params(
+			jen.Op("*").Qual(gormPkg, "DB"),
+			jen.Qual(sqlmockPkg, "Sqlmock"),
+		).
+		Block(
+			jen.If(jen.Id("db").Op("!=").Nil()).Block(
+				jen.Return(jen.Id("db"), jen.Nil()),
+			).Line(),
+			jen.List(jen.Id("sqlDb"), jen.Id("mockCfg"), jen.Id("err")).Op(":=").Qual(sqlmockPkg, "New").Params(),
+			jen.If(jen.Id("err").Op("!=").Nil()).Block(
+				jen.Qual("log", "Fatalf").Params(jen.Lit("an error '%s' was not expected when opening a stub database connection"), jen.Id("err")),
+			).Line(),
+			jen.If(jen.Id("isCommit")).Block(
+				jen.Id("mockCfg").Dot("ExpectBegin").Params(),
+				jen.Id("mockCfg").Dot("ExpectCommit").Params(),
+			).Else().If(jen.Id("isRollback")).Block(
+				jen.Id("mockCfg").Dot("ExpectBegin").Params(),
+				jen.Id("mockCfg").Dot("ExpectRollback").Params(),
+			).Line(),
+			jen.Id("dialector").Op(":=").Qual(postgresPkg, "New").Params(
+				jen.Qual(postgresPkg, "Config").Values(jen.Dict{
+					jen.Id("DSN"):                  jen.Lit("sqlmock_db_0"),
+					jen.Id("DriverName"):           jen.Lit("postgres"),
+					jen.Id("Conn"):                 jen.Id("sqlDb"),
+					jen.Id("PreferSimpleProtocol"): jen.True(),
+				}),
+			).Line(),
+			jen.List(jen.Id("gormDb"), jen.Id("err")).Op(":=").Qual(gormPkg, "Open").Params(jen.Id("dialector")),
+			jen.If(jen.Id("err").Op("!=").Nil()).Block(
+				jen.Qual("log", "Fatal").Params(jen.Lit("connection error")),
+				jen.Return(jen.Nil(), jen.Nil()),
+			).Line(),
+			jen.Return(jen.Id("gormDb"), jen.Id("mockCfg")),
+		)
+
+	return f.Save(filepath.Join(dstDir, "helper.go"))
+}
+
 func WriteMethodTestFiles(
 	methodFileOrder []string,
 	methodTestFiles map[string]*jen.File,
 	methodFuncsByOut map[string][]jen.Code,
 	InitFuncName string,
-	UsecaseModelMap map[string]string,
+	modelVars []models.ModelVar,
 ) error {
 	for i, outName := range methodFileOrder {
 		tf := methodTestFiles[outName]
@@ -382,7 +532,7 @@ func WriteMethodTestFiles(
 			tf.Func().
 				Id(InitFuncName).
 				Params().
-				Block(GenerateInit(UsecaseModelMap)...).
+				Block(GenerateInit(modelVars)...).
 				Line()
 		}
 		if err := tf.Save(filepath.Join("tests", outName)); err != nil {
@@ -459,13 +609,4 @@ func OutputTestFileName(sourcePath, UsecasePkg string) string {
 		base = pkgPrefix + "_usecase"
 	}
 	return base + "_test.go"
-}
-
-func MergeModelMap(dst, srcFiles, src map[string]string, sourceFile string) {
-	for k, v := range src {
-		if _, exists := dst[k]; !exists {
-			dst[k] = v
-			srcFiles[k] = sourceFile
-		}
-	}
 }

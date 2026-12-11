@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"path"
 	"path/filepath"
 
 	"github.com/dave/jennifer/jen"
@@ -15,8 +16,8 @@ func WriteUsecaseTestFile(
 	resultsFunc []jen.Code,
 	usecaseFile *jen.File,
 ) error {
-	if len(bundle.UsecaseModelMap) > 0 {
-		usecaseFile.Var().Defs(helper.GenerateMockVars(bundle.UsecaseModelMap)...)
+	if len(bundle.ModelVars) > 0 {
+		usecaseFile.Var().Defs(helper.GenerateMockVars(bundle.ModelVars)...)
 	}
 
 	usecaseFile.Type().Id(bundle.StructName).Struct(repo.StructFields...)
@@ -34,9 +35,19 @@ func WriteUsecaseTestFile(
 
 	var testBody []jen.Code
 	if repo.HasGormDB {
+		if cfg.ConstantsPath != "" {
+			if cfg.ConstantsAlias != "" {
+				usecaseFile.ImportAlias(cfg.ConstantsPath, cfg.ConstantsAlias)
+			} else {
+				usecaseFile.ImportName(cfg.ConstantsPath, path.Base(cfg.ConstantsPath))
+			}
+			testBody = append(testBody,
+				jen.Qual(cfg.ConstantsPath, "MODE").Op("=").Qual(cfg.ConstantsPath, "MODE_UNIT_TEST"),
+			)
+		}
+		usecaseFile.ImportName(cfg.TestHelperPath, "testhelper")
 		testBody = append(testBody,
-			jen.Qual(cfg.ConstantsPath, "MODE").Op("=").Qual(cfg.ConstantsPath, "MODE_UNIT_TEST"),
-			jen.List(jen.Id(repo.DbVarName), jen.Id("_")).Op(":=").Qual(cfg.HelperPath, "GenerateTx").Params(jen.Nil()),
+			jen.List(jen.Id(repo.DbVarName), jen.Id("_")).Op(":=").Qual(cfg.TestHelperPath, "MockDBConn").Params(jen.Nil(), jen.False(), jen.False()),
 		)
 	}
 	testBody = append(testBody,
@@ -51,7 +62,7 @@ func WriteUsecaseTestFile(
 		Block(testBody...).
 		Line()
 
-	helper.AppendTestHelpers(usecaseFile, cfg.HelperPath)
+	helper.AppendTestHelpers(usecaseFile)
 
 	return usecaseFile.Save(filepath.Join("tests", "usecase_test.go"))
 }

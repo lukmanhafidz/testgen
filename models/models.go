@@ -13,7 +13,20 @@ type GenConfig struct {
 	UsecaseImportPath string
 	MocksPath         string
 	HelperPath        string
+	HelperAlias       string
 	ConstantsPath     string
+	ConstantsAlias    string
+	TestHelperPath    string
+}
+
+type ModelVar struct {
+	VarName    string
+	ModelKey   string
+	PkgName    string
+	TypeName   string
+	ImportPath string
+	SourceFile string
+	MethodName string
 }
 
 type UsecaseBundle struct {
@@ -27,8 +40,7 @@ type UsecaseBundle struct {
 	ConstructName     string
 	InitFuncName      string
 	MethodToFile      map[string]string
-	UsecaseModelMap   map[string]string
-	ModelSourceFile   map[string]string
+	ModelVars         []ModelVar
 	FileImportsByPath map[string]map[string]string
 	MergedImports     map[string]string
 }

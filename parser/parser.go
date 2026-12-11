@@ -10,11 +10,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/dave/jennifer/jen"
 	"github.com/lukmanhafidz/testgen/helper"
+	"github.com/lukmanhafidz/testgen/models"
 )
 
 func ParseFileAST(pathDir string) *ast.File {
@@ -190,53 +192,89 @@ func ResolvePkgImport(pkgName string, imports map[string]string, MainPkg, Curren
 }
 
 func ResolveModelImports(
-	UsecaseModelMap map[string]string,
-	ModelSourceFile map[string]string,
+	modelVars []models.ModelVar,
 	FileImportsByPath map[string]map[string]string,
 	MergedImports map[string]string,
 	MainPkg, CurrentDir string,
 	files ...*jen.File,
-) {
-	for modelKey := range UsecaseModelMap {
-		parts := strings.Split(modelKey, ".")
-		if len(parts) < 2 {
-			delete(UsecaseModelMap, modelKey)
-			continue
-		}
-		pkgName := parts[0]
-
+) []models.ModelVar {
+	resolved := make([]models.ModelVar, 0, len(modelVars))
+	for _, mv := range modelVars {
 		var matchedPath, matchedAlias string
-		if srcFile := ModelSourceFile[modelKey]; srcFile != "" {
-			if srcImports, ok := FileImportsByPath[srcFile]; ok {
-				matchedPath, matchedAlias = ResolvePkgImport(pkgName, srcImports, MainPkg, CurrentDir)
+		if mv.SourceFile != "" {
+			if srcImports, ok := FileImportsByPath[mv.SourceFile]; ok {
+				matchedPath, matchedAlias = ResolvePkgImport(mv.PkgName, srcImports, MainPkg, CurrentDir)
 			}
 		}
 		if matchedPath == "" {
-			matchedPath, matchedAlias = ResolvePkgImport(pkgName, MergedImports, MainPkg, CurrentDir)
+			matchedPath, matchedAlias = ResolvePkgImport(mv.PkgName, MergedImports, MainPkg, CurrentDir)
 		}
 
 		if matchedPath != "" {
 			if helper.IsExcludedLibrary(matchedPath) {
-				delete(UsecaseModelMap, modelKey)
 				continue
 			}
-			UsecaseModelMap[modelKey] = matchedPath
+			mv.ImportPath = matchedPath
 			for _, f := range files {
 				if matchedAlias != "" {
 					f.ImportAlias(matchedPath, matchedAlias)
 				} else {
-					f.ImportName(matchedPath, pkgName)
+					f.ImportName(matchedPath, mv.PkgName)
 				}
 			}
+			resolved = append(resolved, mv)
 			continue
 		}
 
-		if helper.IsExcludedLibraryName(pkgName) {
-			delete(UsecaseModelMap, modelKey)
+		if helper.IsExcludedLibraryName(mv.PkgName) {
 			continue
 		}
 
 		// Keep unresolved non-library model packages (e.g. partial snippet files without full imports)
-		UsecaseModelMap[modelKey] = ""
+		mv.ImportPath = ""
+		resolved = append(resolved, mv)
+	}
+	return resolved
+}
+
+// ResolveConfigImports resolves helper and constants import paths and aliases from scanned imports.
+func ResolveConfigImports(cfg *models.GenConfig, mergedImports map[string]string) {
+	paths := make([]string, 0, len(mergedImports))
+	for impPath := range mergedImports {
+		paths = append(paths, impPath)
+	}
+	sort.Strings(paths)
+
+	var matchedHelperPath, matchedHelperAlias string
+	var matchedConstPath, matchedConstAlias string
+
+	for _, impPath := range paths {
+		alias := mergedImports[impPath]
+		base := path.Base(impPath)
+		lowerAlias := strings.ToLower(alias)
+		isLocal := cfg.MainPkg != "" && strings.HasPrefix(impPath, cfg.MainPkg+"/")
+
+		if base == "helper" || base == "helpers" || strings.Contains(lowerAlias, "helper") {
+			if matchedHelperPath == "" || isLocal {
+				matchedHelperPath = impPath
+				matchedHelperAlias = alias
+			}
+		}
+
+		if base == "constant" || base == "constants" || strings.Contains(lowerAlias, "constant") {
+			if matchedConstPath == "" || isLocal {
+				matchedConstPath = impPath
+				matchedConstAlias = alias
+			}
+		}
+	}
+
+	if matchedHelperPath != "" {
+		cfg.HelperPath = matchedHelperPath
+		cfg.HelperAlias = matchedHelperAlias
+	}
+	if matchedConstPath != "" {
+		cfg.ConstantsPath = matchedConstPath
+		cfg.ConstantsAlias = matchedConstAlias
 	}
 }
