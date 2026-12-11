@@ -6,7 +6,7 @@ import (
 	"github.com/dave/jennifer/jen"
 )
 
-type genConfig struct {
+type GenConfig struct {
 	currentDir        string
 	mainPkg           string
 	usecasePkg        string
@@ -16,7 +16,7 @@ type genConfig struct {
 	constantsPath     string
 }
 
-type usecaseBundle struct {
+type UsecaseBundle struct {
 	filePaths         []string
 	structType        *ast.StructType
 	rawStructName     string
@@ -33,7 +33,7 @@ type usecaseBundle struct {
 	mergedImports     map[string]string
 }
 
-type repoMetadata struct {
+type RepoMetadata struct {
 	structFields  []jen.Code
 	modelsPtr     []jen.Code
 	funcReturn    jen.Dict
