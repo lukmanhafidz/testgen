@@ -7,37 +7,37 @@ import (
 )
 
 type GenConfig struct {
-	currentDir        string
-	mainPkg           string
-	usecasePkg        string
-	usecaseImportPath string
-	mocksPath         string
-	helperPath        string
-	constantsPath     string
+	CurrentDir        string
+	MainPkg           string
+	UsecasePkg        string
+	UsecaseImportPath string
+	MocksPath         string
+	HelperPath        string
+	ConstantsPath     string
 }
 
 type UsecaseBundle struct {
-	filePaths         []string
-	structType        *ast.StructType
-	rawStructName     string
-	structName        string
-	interfaceType     *ast.InterfaceType
-	interfaceName     string
-	funcConsDecl      *ast.FuncDecl
-	constructName     string
-	initFuncName      string
-	methodToFile      map[string]string
-	usecaseModelMap   map[string]string
-	modelSourceFile   map[string]string
-	fileImportsByPath map[string]map[string]string
-	mergedImports     map[string]string
+	FilePaths         []string
+	StructType        *ast.StructType
+	RawStructName     string
+	StructName        string
+	InterfaceType     *ast.InterfaceType
+	InterfaceName     string
+	FuncConsDecl      *ast.FuncDecl
+	ConstructName     string
+	InitFuncName      string
+	MethodToFile      map[string]string
+	UsecaseModelMap   map[string]string
+	ModelSourceFile   map[string]string
+	FileImportsByPath map[string]map[string]string
+	MergedImports     map[string]string
 }
 
 type RepoMetadata struct {
-	structFields  []jen.Code
-	modelsPtr     []jen.Code
-	funcReturn    jen.Dict
-	usecaseParams []jen.Code
-	hasGormDB     bool
-	dbVarName     string
+	StructFields  []jen.Code
+	ModelsPtr     []jen.Code
+	FuncReturn    jen.Dict
+	UsecaseParams []jen.Code
+	HasGormDB     bool
+	DbVarName     string
 }

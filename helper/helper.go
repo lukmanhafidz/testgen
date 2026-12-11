@@ -2,6 +2,7 @@ package helper
 
 import (
 	"flag"
+	"fmt"
 	"go/ast"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/dave/jennifer/jen"
 	"github.com/lukmanhafidz/testgen/constants"
+	"github.com/lukmanhafidz/testgen/models"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -304,4 +306,166 @@ func MockDBConn(db *gorm.DB) (*gorm.DB, sqlmock.Sqlmock) {
 	}
 
 	return gormDb, mockCfg
+}
+
+func NormalizeStructName(raw string) string {
+	if strings.Contains(raw, "Usecase") {
+		return strings.ReplaceAll(raw, "Usecase", "TestRepo")
+	}
+	if !strings.Contains(raw, "TestRepo") {
+		return raw + "TestRepo"
+	}
+	return raw
+}
+
+func CollectOutputFiles(
+	usecaseFile *jen.File,
+	methodFileOrder []string,
+	methodTestFiles map[string]*jen.File,
+	cfg models.GenConfig,
+) []*jen.File {
+	files := make([]*jen.File, 0, 1+len(methodFileOrder))
+	files = append(files, usecaseFile)
+	for _, outName := range methodFileOrder {
+		files = append(files, methodTestFiles[outName])
+	}
+	for _, f := range files {
+		f.ImportName(cfg.UsecaseImportPath, cfg.UsecasePkg)
+	}
+	return files
+}
+
+func AppendTestHelpers(usecaseFile *jen.File, HelperPath string) {
+	usecaseFile.Func().
+		Id("MockDBConn").
+		Params(jen.Id("isCommit"), jen.Id("isRollback").Bool()).
+		Op("*").Qual("gorm.io/gorm", "DB").
+		Block(
+			jen.List(jen.Id("db"), jen.Id("sqlMock")).Op(":=").Qual(HelperPath, "GenerateTx").Params(jen.Nil()).Line(),
+			jen.If(jen.Id("isCommit")).Block(
+				jen.Id("sqlMock").Dot("ExpectBegin").Params(),
+				jen.Id("sqlMock").Dot("ExpectCommit").Params(),
+			).Else().If(jen.Id("isRollback")).Block(
+				jen.Id("sqlMock").Dot("ExpectBegin").Params(),
+				jen.Id("sqlMock").Dot("ExpectRollback").Params(),
+			).Line(),
+			jen.Return(jen.Id("db")),
+		).
+		Line()
+
+	usecaseFile.Func().
+		Id("RunTest").
+		Params(
+			jen.Id("t").Op("*").Qual("testing", "T"),
+			jen.Id("name").String(),
+			jen.Id("fn").Func().Params(jen.Id("t").Op("*").Qual("testing", "T")),
+		).
+		Block(
+			jen.Id("t").Dot("Helper").Params().Line(),
+			jen.If(jen.Op("!").Id("t").Dot("Run").Params(jen.Id("name"), jen.Id("fn"))).Block(
+				jen.Id("t").Dot("FailNow").Params(),
+			),
+		)
+}
+
+func WriteMethodTestFiles(
+	methodFileOrder []string,
+	methodTestFiles map[string]*jen.File,
+	methodFuncsByOut map[string][]jen.Code,
+	InitFuncName string,
+	UsecaseModelMap map[string]string,
+) error {
+	for i, outName := range methodFileOrder {
+		tf := methodTestFiles[outName]
+		tf.Add(methodFuncsByOut[outName]...)
+		if i == 0 {
+			tf.Func().
+				Id(InitFuncName).
+				Params().
+				Block(GenerateInit(UsecaseModelMap)...).
+				Line()
+		}
+		if err := tf.Save(filepath.Join("tests", outName)); err != nil {
+			return fmt.Errorf("error saving %s: %w", outName, err)
+		}
+	}
+	return nil
+}
+
+func ExtractSelector(expr ast.Expr) (string, string, bool) {
+	isPtr := false
+	if star, ok := expr.(*ast.StarExpr); ok {
+		isPtr = true
+		expr = star.X
+	}
+	if sel, ok := expr.(*ast.SelectorExpr); ok {
+		if pkgIdent, ok := sel.X.(*ast.Ident); ok {
+			return pkgIdent.Name, sel.Sel.Name, isPtr
+		}
+	}
+	return "", "", isPtr
+}
+
+func MatchConstructorParams(
+	cons *ast.FuncDecl,
+	paramExprByType map[string][]jen.Code,
+	fallback []jen.Code,
+) []jen.Code {
+	if cons == nil || cons.Type == nil || cons.Type.Params == nil || len(cons.Type.Params.List) == 0 {
+		return fallback
+	}
+
+	usedIdx := map[string]int{}
+	var params []jen.Code
+	for _, p := range cons.Type.Params.List {
+		pkgAlias, typeName, _ := ExtractSelector(p.Type)
+		if typeName == "" {
+			return fallback
+		}
+		typeKey := pkgAlias + "." + typeName
+		candidates := paramExprByType[typeKey]
+		count := len(p.Names)
+		if count == 0 {
+			count = 1
+		}
+		for i := 0; i < count; i++ {
+			idx := usedIdx[typeKey]
+			if idx >= len(candidates) {
+				return fallback
+			}
+			params = append(params, candidates[idx])
+			usedIdx[typeKey] = idx + 1
+		}
+	}
+	return params
+}
+
+func PickDefaultMethodFile(FilePaths []string) string {
+	for _, fp := range FilePaths {
+		if strings.TrimSuffix(filepath.Base(fp), ".go") != "usecase" {
+			return fp
+		}
+	}
+	return FilePaths[0]
+}
+
+func OutputTestFileName(sourcePath, UsecasePkg string) string {
+	base := strings.TrimSuffix(filepath.Base(sourcePath), ".go")
+	if base == "usecase" {
+		pkgPrefix := strings.ToLower(UsecasePkg)
+		if pkgPrefix == "" {
+			pkgPrefix = "generated"
+		}
+		base = pkgPrefix + "_usecase"
+	}
+	return base + "_test.go"
+}
+
+func MergeModelMap(dst, srcFiles, src map[string]string, sourceFile string) {
+	for k, v := range src {
+		if _, exists := dst[k]; !exists {
+			dst[k] = v
+			srcFiles[k] = sourceFile
+		}
+	}
 }

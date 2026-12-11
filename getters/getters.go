@@ -13,35 +13,35 @@ func GetFuncType(filepath string) []*ast.FuncDecl {
 }
 
 func GetStructType(filepath string) (*ast.StructType, string) {
-	var structType *ast.StructType
-	var structName string
+	var StructType *ast.StructType
+	var StructName string
 
-	typeSpec := parser.ParseTypeAST(structType, filepath)
+	typeSpec := parser.ParseTypeAST(StructType, filepath)
 	if typeSpec == nil {
 		return nil, ""
 	}
 
-	structName = typeSpec.Name.Name
+	StructName = typeSpec.Name.Name
 	if st, ok := typeSpec.Type.(*ast.StructType); ok {
-		structType = st
+		StructType = st
 	}
-	return structType, structName
+	return StructType, StructName
 }
 
 func GetInterfaceType(filepath string) (*ast.InterfaceType, string) {
-	var interfaceType *ast.InterfaceType
+	var InterfaceType *ast.InterfaceType
 
-	typeSpec := parser.ParseTypeAST(interfaceType, filepath)
+	typeSpec := parser.ParseTypeAST(InterfaceType, filepath)
 	if typeSpec == nil {
 		return nil, ""
 	}
 
-	interfaceName := typeSpec.Name.Name
+	InterfaceName := typeSpec.Name.Name
 	if it, ok := typeSpec.Type.(*ast.InterfaceType); ok {
-		interfaceType = it
+		InterfaceType = it
 	}
 
-	return interfaceType, interfaceName
+	return InterfaceType, InterfaceName
 }
 
 func readFieldListTypes(fields *ast.FieldList, result map[string]string) {
@@ -111,9 +111,9 @@ func GetModelsFromUsecase(fn *ast.FuncDecl) map[string]string {
 	return result
 }
 
-// FindConstructorFunc locates the constructor function returning interfaceName or *structName,
+// FindConstructorFunc locates the constructor function returning InterfaceName or *StructName,
 // or falling back to New*/Initialize*/Init* naming.
-func FindConstructorFunc(funcs []*ast.FuncDecl, interfaceName, structName string) *ast.FuncDecl {
+func FindConstructorFunc(funcs []*ast.FuncDecl, InterfaceName, StructName string) *ast.FuncDecl {
 	for _, fn := range funcs {
 		if fn == nil || fn.Recv != nil || fn.Type == nil || fn.Type.Results == nil {
 			continue
@@ -124,8 +124,8 @@ func FindConstructorFunc(funcs []*ast.FuncDecl, interfaceName, structName string
 				expr = star.X
 			}
 			if ident, ok := expr.(*ast.Ident); ok {
-				if (interfaceName != "" && ident.Name == interfaceName) ||
-					(structName != "" && ident.Name == structName) {
+				if (InterfaceName != "" && ident.Name == InterfaceName) ||
+					(StructName != "" && ident.Name == StructName) {
 					return fn
 				}
 			}

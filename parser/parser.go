@@ -8,9 +8,13 @@ import (
 	"go/token"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/dave/jennifer/jen"
+	"github.com/lukmanhafidz/testgen/helper"
 )
 
 func ParseFileAST(pathDir string) *ast.File {
@@ -133,12 +137,12 @@ func ParseDirPackageName(dirPath string) string {
 	return ""
 }
 
-// ParseModuleName reads the module path from go.mod in currentDir, falling back to the directory name.
-func ParseModuleName(currentDir string) string {
-	modPath := filepath.Join(currentDir, "go.mod")
+// ParseModuleName reads the module path from go.mod in CurrentDir, falling back to the directory name.
+func ParseModuleName(CurrentDir string) string {
+	modPath := filepath.Join(CurrentDir, "go.mod")
 	f, err := os.Open(modPath)
 	if err != nil {
-		return filepath.Base(currentDir)
+		return filepath.Base(CurrentDir)
 	}
 	defer f.Close()
 
@@ -150,5 +154,89 @@ func ParseModuleName(currentDir string) string {
 		}
 	}
 
-	return filepath.Base(currentDir)
+	return filepath.Base(CurrentDir)
+}
+
+func ResolvePkgImport(pkgName string, imports map[string]string, MainPkg, CurrentDir string) (string, string) {
+	importAliasMap := map[string]bool{}
+	for _, importAlias := range imports {
+		if importAlias != "" {
+			importAliasMap[importAlias] = true
+		}
+	}
+
+	for importPath, importAlias := range imports {
+		if importAlias == pkgName {
+			return importPath, importAlias
+		}
+	}
+
+	for importPath, importAlias := range imports {
+		if importAlias != "" {
+			continue
+		}
+		if path.Base(importPath) == pkgName && !importAliasMap[pkgName] {
+			return importPath, ""
+		}
+		if strings.HasPrefix(importPath, MainPkg+"/") {
+			relDir := strings.TrimPrefix(importPath, MainPkg+"/")
+			if ParseDirPackageName(filepath.Join(CurrentDir, filepath.FromSlash(relDir))) == pkgName {
+				return importPath, ""
+			}
+		}
+	}
+
+	return "", ""
+}
+
+func ResolveModelImports(
+	UsecaseModelMap map[string]string,
+	ModelSourceFile map[string]string,
+	FileImportsByPath map[string]map[string]string,
+	MergedImports map[string]string,
+	MainPkg, CurrentDir string,
+	files ...*jen.File,
+) {
+	for modelKey := range UsecaseModelMap {
+		parts := strings.Split(modelKey, ".")
+		if len(parts) < 2 {
+			delete(UsecaseModelMap, modelKey)
+			continue
+		}
+		pkgName := parts[0]
+
+		var matchedPath, matchedAlias string
+		if srcFile := ModelSourceFile[modelKey]; srcFile != "" {
+			if srcImports, ok := FileImportsByPath[srcFile]; ok {
+				matchedPath, matchedAlias = ResolvePkgImport(pkgName, srcImports, MainPkg, CurrentDir)
+			}
+		}
+		if matchedPath == "" {
+			matchedPath, matchedAlias = ResolvePkgImport(pkgName, MergedImports, MainPkg, CurrentDir)
+		}
+
+		if matchedPath != "" {
+			if helper.IsExcludedLibrary(matchedPath) {
+				delete(UsecaseModelMap, modelKey)
+				continue
+			}
+			UsecaseModelMap[modelKey] = matchedPath
+			for _, f := range files {
+				if matchedAlias != "" {
+					f.ImportAlias(matchedPath, matchedAlias)
+				} else {
+					f.ImportName(matchedPath, pkgName)
+				}
+			}
+			continue
+		}
+
+		if helper.IsExcludedLibraryName(pkgName) {
+			delete(UsecaseModelMap, modelKey)
+			continue
+		}
+
+		// Keep unresolved non-library model packages (e.g. partial snippet files without full imports)
+		UsecaseModelMap[modelKey] = ""
+	}
 }
