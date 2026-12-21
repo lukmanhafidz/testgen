@@ -27,50 +27,6 @@ func BuildInitFuncName(consName string) string {
 	return fmt.Sprintf("init%sData", consName)
 }
 
-func BuildRepoMetadata(bundle *models.UsecaseBundle, cfg models.GenConfig, usecaseFile *jen.File) *models.RepoMetadata {
-	repo := &models.RepoMetadata{
-		FuncReturn: jen.Dict{},
-	}
-	paramExprByType := map[string][]jen.Code{}
-	var orderedFieldParams []jen.Code
-
-	for _, structVar := range bundle.StructType.Fields.List {
-		pkgAlias, typeName, isPtr := helper.ExtractSelector(structVar.Type)
-		if typeName == "" {
-			continue
-		}
-
-		for _, fieldIdent := range structVar.Names {
-			fieldName := fieldIdent.Name
-			typeKey := pkgAlias + "." + typeName
-			var paramExpr jen.Code
-
-			if strings.HasPrefix(typeName, "I") {
-				repo.StructFields = append(repo.StructFields, jen.Id(fieldName).Op("*").Qual(cfg.MocksPath, typeName))
-				repo.ModelsPtr = append(repo.ModelsPtr, jen.Id(fieldName).Op(":=").Id("new").Params(jen.Qual(cfg.MocksPath, typeName)).Line())
-				repo.FuncReturn[jen.Id(fieldName)] = jen.Id(fieldName)
-				paramExpr = jen.Id(bundle.StructName + "Test").Dot(fieldName)
-			} else if pkgAlias == "gorm" && typeName == "DB" {
-				repo.HasGormDB = true
-				repo.DbVarName = fieldName
-				paramExpr = jen.Id(fieldName)
-			} else {
-				fieldTypeCode := buildFieldTypeCode(pkgAlias, typeName, isPtr, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, usecaseFile)
-				repo.StructFields = append(repo.StructFields, jen.Id(fieldName).Add(fieldTypeCode))
-				repo.ModelsPtr = append(repo.ModelsPtr, jen.Var().Id(fieldName).Add(fieldTypeCode).Line())
-				repo.FuncReturn[jen.Id(fieldName)] = jen.Id(fieldName)
-				paramExpr = jen.Id(bundle.StructName + "Test").Dot(fieldName)
-			}
-
-			paramExprByType[typeKey] = append(paramExprByType[typeKey], paramExpr)
-			orderedFieldParams = append(orderedFieldParams, paramExpr)
-		}
-	}
-
-	repo.UsecaseParams = helper.MatchConstructorParams(bundle.FuncConsDecl, paramExprByType, orderedFieldParams)
-	return repo
-}
-
 func BuildMethodTestFiles(
 	bundle *models.UsecaseBundle,
 	cfg models.GenConfig,
@@ -133,31 +89,6 @@ func BuildMethodTestFiles(
 	}
 
 	return methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc
-}
-
-func buildFieldTypeCode(
-	pkgAlias, typeName string,
-	isPtr bool,
-	imports map[string]string,
-	MainPkg, CurrentDir string,
-	file *jen.File,
-) jen.Code {
-	matchedPath, matchedAlias := ResolvePkgImport(pkgAlias, imports, MainPkg, CurrentDir)
-	var base jen.Code
-	if matchedPath != "" {
-		if matchedAlias != "" {
-			file.ImportAlias(matchedPath, matchedAlias)
-		} else {
-			file.ImportName(matchedPath, pkgAlias)
-		}
-		base = jen.Qual(matchedPath, typeName)
-	} else {
-		base = jen.Id(pkgAlias).Dot(typeName)
-	}
-	if isPtr {
-		return jen.Op("*").Add(base)
-	}
-	return base
 }
 
 func buildTestFuncName(constructorName string) string {

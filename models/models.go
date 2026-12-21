@@ -17,6 +17,8 @@ type GenConfig struct {
 	ConstantsPath     string
 	ConstantsAlias    string
 	TestHelperPath    string
+	MockInputs        []string
+	ScanMocks         bool
 }
 
 type ModelVar struct {
@@ -52,4 +54,5 @@ type RepoMetadata struct {
 	UsecaseParams []jen.Code
 	HasGormDB     bool
 	DbVarName     string
+	NeedsT        bool
 }

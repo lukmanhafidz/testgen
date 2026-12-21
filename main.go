@@ -11,6 +11,7 @@ import (
 	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/models"
 	"github.com/lukmanhafidz/testgen/parser"
+	"github.com/lukmanhafidz/testgen/resolver"
 
 	"github.com/dave/jennifer/jen"
 )
@@ -21,8 +22,13 @@ func main() {
 	bundle := scanUsecaseFiles(FilePaths)
 	parser.ResolveConfigImports(&cfg, bundle.MergedImports)
 
+	mockIdx, err := resolver.BuildMockIndex(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	usecaseFile := jen.NewFile("tests")
-	repo := parser.BuildRepoMetadata(bundle, cfg, usecaseFile)
+	repo := resolver.BuildRepoMetadata(bundle, cfg, usecaseFile, mockIdx)
 	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo)
 
 	allOutputFiles := helper.CollectOutputFiles(usecaseFile, methodFileOrder, methodTestFiles, cfg)
@@ -62,6 +68,8 @@ func loadGenConfig(firstFile string) models.GenConfig {
 		UsecaseImportPath: MainPkg + "/" + usecasePkgPath,
 		MocksPath:         MainPkg + "/mocks",
 		TestHelperPath:    MainPkg + "/tests/helper",
+		MockInputs:        helper.MockInputs,
+		ScanMocks:         helper.ScanMocks,
 	}
 }
 

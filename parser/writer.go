@@ -22,9 +22,16 @@ func WriteUsecaseTestFile(
 
 	usecaseFile.Type().Id(bundle.StructName).Struct(repo.StructFields...)
 
+	var ctorParams []jen.Code
+	var ctorArgs []jen.Code
+	if repo.NeedsT {
+		ctorParams = append(ctorParams, jen.Id("t").Op("*").Qual("testing", "T"))
+		ctorArgs = append(ctorArgs, jen.Id("t"))
+	}
+
 	usecaseFile.Func().
 		Id(bundle.ConstructName).
-		Params().
+		Params(ctorParams...).
 		Op("*").
 		Id(bundle.StructName).
 		Block(
@@ -51,7 +58,7 @@ func WriteUsecaseTestFile(
 		)
 	}
 	testBody = append(testBody,
-		jen.Id(bundle.StructName+"Test").Op(":=").Id(bundle.ConstructName).Params(),
+		jen.Id(bundle.StructName+"Test").Op(":=").Id(bundle.ConstructName).Params(ctorArgs...),
 		jen.Id(bundle.StructName).Op(":=").Qual(cfg.UsecaseImportPath, bundle.FuncConsDecl.Name.Name).Params(repo.UsecaseParams...).Line(),
 		jen.Add(resultsFunc...),
 	)

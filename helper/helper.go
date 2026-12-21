@@ -21,9 +21,11 @@ import (
 )
 
 var (
-	FileName  = ""
-	FileNames []string
-	Package   = ""
+	FileName   = ""
+	FileNames  []string
+	Package    = ""
+	MockInputs []string
+	ScanMocks  = true
 )
 
 type multiStringFlag []string
@@ -353,11 +355,14 @@ func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 	return body
 }
 
-// GetFilePaths parses -package and -filename (supports comma-separated or repeated flags) and returns full file paths.
+// GetFilePaths parses -package, -filename, -mocks, and -scan-mocks and returns full usecase file paths.
 func GetFilePaths() []string {
 	var filenames multiStringFlag
+	var mockInputs multiStringFlag
 	flag.Var(&filenames, "filename", "name(s) of usecase file(s), comma-separated or repeated")
 	flag.StringVar(&Package, "package", "", "package directory of the usecase file(s)")
+	flag.Var(&mockInputs, "mocks", "manual mock file/dir or Interface=path mapping (comma-separated or repeated)")
+	flag.BoolVar(&ScanMocks, "scan-mocks", true, "auto-scan directories named mocks under module root")
 	flag.Parse()
 
 	if len(filenames) == 0 {
@@ -369,6 +374,7 @@ func GetFilePaths() []string {
 
 	FileNames = filenames
 	FileName = filenames[0]
+	MockInputs = mockInputs
 
 	paths := make([]string, 0, len(filenames))
 	for _, name := range filenames {

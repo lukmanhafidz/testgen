@@ -6,10 +6,11 @@
 
 - **AST-Based Code Inspection**: Parses usecase structs, interfaces, constructors (`New*`, `Initialize*`, `Init*`, or functions returning the target interface/struct), and receiver methods via `go/ast`.
 - **Single & Multi-File Usecases**: Supports a single file or multiple files (via comma-separated or repeated `-filename` flags), splitting generated method tests to mirror each source file.
-- **Automatic Mock Wiring**:
-  - Struct dependencies whose type name starts with `I` (e.g., `repository.IOrderRepo`) are wired to `*mocks.<TypeName>` from `<module>/mocks`.
-  - `*gorm.DB` dependencies are automatically detected and initialized with a generated `testhelper.MockDBConn` helper backed by `go-sqlmock` and GORM's Postgres dialector (and sets `constants.MODE = constants.MODE_UNIT_TEST` when a `constant`/`constants` package is imported).
-  - Non-interface dependencies retain their resolved types.
+- **Automatic Mock & Dependency Wiring**:
+  - Resolves constructor dependencies recursively—supporting both flat constructors (many leaf interfaces + `*gorm.DB`) and aggregated constructors (e.g., `repositories.Repository` or `hosts.Host` built by their own constructors).
+  - Auto-scans `mocks/` directories across the module and supports manual `-mocks` file/directory or `InterfaceName=path` overrides, preferring mockery `New*(t)` constructors and falling back to `new(...)`.
+  - Built-in providers handle `*gorm.DB` (via generated `testhelper.MockDBConn`, setting `constants.MODE = constants.MODE_UNIT_TEST` when a `constant`/`constants` package is imported), `zerolog.Logger` (`zerolog.Nop()`), `*slog.Logger` (`slog.Default()`), and `context.Context` (`context.Background()`), reusing shared instances across the dependency graph.
+  - Non-interface/plain dependencies retain their resolved types as zero values.
 - **Smart Model & DTO Extraction**: Scans interface signatures, method parameters/returns (including Go generic types), composite literals, `var` declarations, and `new(...)` expressions to generate global `mock*` model variables and an initialization function—while automatically filtering out Go standard library packages, common third-party libraries, and non-model packages (`constants`, `common`, `repository`, `mocks`, `helper`).
 - **Clean Scaffolding Output**: Generates `tests/usecase_test.go`, per-file `tests/<name>_test.go` files, and `tests/helper/helper.go`.
 
@@ -17,7 +18,7 @@
 
 - **Go 1.25+**
 - Run `testgen` from the **root directory of your Go module** (where `go.mod` resides).
-- If your usecase depends on `I`-prefixed interfaces, mock implementations are expected under `<module>/mocks` (e.g., generated with `mockgen` or `mockery`).
+- If your usecase depends on interfaces, `testgen` auto-scans directories named `mocks` under the module root (or you can pass mock files/directories explicitly with `-mocks`).
 - Your target project should include the dependencies used by the generated tests when running `go test`:
   - `github.com/stretchr/testify/assert`
   - `github.com/DATA-DOG/go-sqlmock` (when using `*gorm.DB`)
@@ -59,6 +60,8 @@ testgen -package=<package-dir> -filename=<file1.go[,file2.go]>
 | :--- | :--- | :--- |
 | `-package` | Yes | Directory path of the usecase package relative to the module root (e.g., `usecase/` or `internal/order/usecase`). |
 | `-filename` | Yes | Name(s) of the Go usecase file(s) inside `-package`. Supports comma-separated values or repeated flags. |
+| `-mocks` | No | Manual mock file/directory or explicit `InterfaceName=path` mapping (comma-separated or repeated). Paths must be inside the module root. |
+| `-scan-mocks` | No | Auto-scan directories named `mocks` under the module root (default: `true`). Set `-scan-mocks=false` to use only `-mocks` inputs. |
 
 ### Examples
 
@@ -78,6 +81,19 @@ testgen -package=internal/order/usecase -filename=usecase.go,create_order.go,get
 
 ```bash
 testgen -package=internal/order/usecase -filename=usecase.go -filename=create_order.go
+```
+
+**Manual mock directory and explicit interface mapping:**
+
+```bash
+testgen -package=internal/order/usecase -filename=usecase.go -mocks=hosts/mars/mocks
+testgen -package=internal/order/usecase -filename=usecase.go -mocks=HostMarsInterface=internal/fakes/mars.go
+```
+
+**Disable auto-scanning and use only manual mocks:**
+
+```bash
+testgen -package=internal/order/usecase -filename=usecase.go -scan-mocks=false -mocks=hosts/mars/mocks,repositories/order/mocks
 ```
 
 ## Generated Output
@@ -160,15 +176,15 @@ type orderTestRepo struct {
 	orderRepo *mocks.IOrderRepo
 }
 
-func NewOrderTestRepo() *orderTestRepo {
-	orderRepo := new(mocks.IOrderRepo)
+func NewOrderTestRepo(t *testing.T) *orderTestRepo {
+	orderRepo := mocks.NewIOrderRepo(t)
 
 	return &orderTestRepo{orderRepo: orderRepo}
 }
 
 func TestOrderUsecase(t *testing.T) {
 	db, _ := testhelper.MockDBConn(nil, false, false)
-	orderTestRepoTest := NewOrderTestRepo()
+	orderTestRepoTest := NewOrderTestRepo(t)
 	orderTestRepo := order.NewOrderUsecase(db, orderTestRepoTest.orderRepo)
 
 	testCreateOrderResult := orderTestRepoTest.TestCreateOrder(t, orderTestRepo)
@@ -213,15 +229,36 @@ func initNewOrderUsecaseData() {
 
 Contains `MockDBConn(db *gorm.DB, isCommit, isRollback bool) (*gorm.DB, sqlmock.Sqlmock)` configured with `gorm.io/driver/postgres` and `github.com/DATA-DOG/go-sqlmock` to stub transaction begin/commit/rollback expectations.
 
+> **Note:** If a discovered mock exposes a mockery-style `New<MockType>(t)` constructor, the generated `New*TestRepo` / `Initialize*TestRepo` function automatically accepts `t *testing.T` and passes it through. Otherwise it falls back to `new(mocks.<MockType>)`.
+
+## Dependency Resolution
+
+`testgen` walks the usecase constructor's parameters recursively and classifies each dependency in this order:
+
+1. **Built-in provider**: `*gorm.DB` (`testhelper.MockDBConn`), `zerolog.Logger` (`zerolog.Nop()`), `*slog.Logger` (`slog.Default()`), and `context.Context` (`context.Background()`).
+2. **Explicit mock override**: A tier-0 mapping supplied via `-mocks=InterfaceName=path`.
+3. **Aggregate constructor**: A local package type with an exported constructor returning that type (preferring `New*`, `Initialize*`, or `Init*`). `testgen` recurses into the constructor's parameters and exposes every leaf mock on the generated test repo struct.
+4. **Interface mock**: Local interface types are looked up in the mock index (emitting a `// TODO: no mock found ...` zero-value variable and stderr warning if missing).
+5. **Zero value**: Plain structs, non-local types without mocks, or types hitting the cycle/depth guard.
+
+Shared dependencies (such as a logger passed to the usecase, repository, and host constructors) are deduplicated and initialized once.
+
+### Mock Lookup Ranking
+
+When multiple mock structs match the same interface name, `testgen` selects the best candidate deterministically by:
+
+1. **Tier**: Explicit `-mocks=InterfaceName=path` (0) < manual `-mocks=path` file/dir (1) < auto-scanned `mocks/` directories (2).
+2. **Locality**: Mock inside the interface package's directory subtree < `<module>/mocks` < other packages.
+3. **Import path / type name**: Lexicographical order as the final tie-breaker.
+
 ## Conventions & Rules
 
 - **Naming Transformations**:
   - Struct & Constructor: `*Usecase` becomes `*TestRepo` (e.g., `approvalUsecase` -> `approvalTestRepo`, `NewApprovalUsecase` -> `NewApprovalTestRepo`). Names without `Usecase` get `TestRepo` appended.
   - Test entrypoint: `New*`, `Initialize*`, and `Init*` constructor prefixes are normalized to `Test*` (e.g., `NewApprovalUsecase` -> `TestApprovalUsecase`, `InitializeV1Usecase` -> `TestV1Usecase`).
   - Data initializer: `init<Constructor>Data()` (or `<constructor>Data()` if the constructor name already contains `init`), generated in the first method test file.
-- **Interface & Database Detection**:
-  - Any struct field whose type name begins with `I` is mapped to `*mocks.<TypeName>` under `<module>/mocks`.
-  - Any struct field of type `*gorm.DB` (or `gorm.DB`) triggers `MockDBConn` injection in `tests/usecase_test.go`.
+- **Database Detection**:
+  - Top-level `*gorm.DB` parameters are initialized in `Test*` via `testhelper.MockDBConn(nil, false, false)`. Nested `*gorm.DB` parameters inside aggregate constructors are initialized inside `*TestRepo`.
 - **Excluded Packages**:
   - Standard library packages (`GOROOT/src`), common libraries (`gorm.io/`, `gofiber/`, `gin-gonic/`, `labstack/`, `stretchr/`, `go-sqlmock`, `logrus`, `zap`, `zerolog`, `uuid`, etc.), and non-model packages (`/constant`, `/constants`, `/common`, `/repository`, `/mocks`, `/helper`, `/helpers`) are excluded when collecting mock model variables.
 
@@ -232,6 +269,8 @@ Contains `MockDBConn(db *gorm.DB, isCommit, isRollback bool) (*gorm.DB, sqlmock.
 ├── main.go                  # CLI entrypoint, config loading, and usecase bundle scanning
 ├── constants/
 │   └── constants.go         # Unit test mode constants
+├── examples/
+│   └── aggregate/           # Sample aggregated-constructor usecase fixture
 ├── getters/
 │   └── getters.go           # AST extractors for structs, interfaces, constructors, and model types
 ├── helper/
@@ -239,9 +278,16 @@ Contains `MockDBConn(db *gorm.DB, isCommit, isRollback bool) (*gorm.DB, sqlmock.
 ├── models/
 │   └── models.go            # Internal config, bundle, and repo metadata structures
 ├── parser/
-│   ├── builder.go           # Test repo metadata and method test file builders
+│   ├── builder.go           # Method test file builders
 │   ├── parser.go            # AST parsing and import path resolution
 │   └── writer.go            # Generates tests/usecase_test.go
+├── resolver/
+│   ├── deps.go              # Recursive constructor dependency resolver
+│   ├── emit.go              # Post-order RepoMetadata emitter and import aliasing
+│   ├── mockindex.go         # Manual and auto-scanned mock indexing and ranking
+│   ├── mockindex_test.go    # Unit tests for MockIndex behavior
+│   ├── pkgscan.go           # Cached local Go package AST loader
+│   └── providers.go         # Built-in provider expressions (*gorm.DB, zerolog, slog, context)
 └── test_helper/
     └── helper.go            # Reference MockDBConn helper implementation
 ```
