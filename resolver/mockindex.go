@@ -78,31 +78,29 @@ func BuildMockIndex(cfg models.GenConfig) (*MockIndex, error) {
 
 // Lookup returns the highest-ranked mock for ifaceName relative to ifaceImportPath.
 func (idx *MockIndex) Lookup(ifaceName, ifaceImportPath string) (MockEntry, bool) {
-	if idx == nil {
-		return MockEntry{}, false
-	}
-	candidates := idx.entries[ifaceName]
-	if len(candidates) == 0 {
-		return MockEntry{}, false
-	}
-	return idx.pickBest(candidates, ifaceImportPath), true
+	return idx.LookupWithMaxTier(ifaceName, ifaceImportPath, tierAutoScan)
 }
 
 // LookupExplicit returns a tier-0 explicitly mapped mock for ifaceName, if configured.
 func (idx *MockIndex) LookupExplicit(ifaceName string) (MockEntry, bool) {
+	return idx.LookupWithMaxTier(ifaceName, "", tierExplicit)
+}
+
+// LookupWithMaxTier returns the highest-ranked mock for ifaceName with Tier <= maxTier.
+func (idx *MockIndex) LookupWithMaxTier(ifaceName, ifaceImportPath string, maxTier int) (MockEntry, bool) {
 	if idx == nil {
 		return MockEntry{}, false
 	}
-	var explicit []MockEntry
+	var filtered []MockEntry
 	for _, e := range idx.entries[ifaceName] {
-		if e.Tier == tierExplicit {
-			explicit = append(explicit, e)
+		if e.Tier <= maxTier {
+			filtered = append(filtered, e)
 		}
 	}
-	if len(explicit) == 0 {
+	if len(filtered) == 0 {
 		return MockEntry{}, false
 	}
-	return idx.pickBest(explicit, ""), true
+	return idx.pickBest(filtered, ifaceImportPath), true
 }
 
 func (idx *MockIndex) addManualInput(raw string) error {

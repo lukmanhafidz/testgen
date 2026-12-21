@@ -16,8 +16,13 @@ func WriteUsecaseTestFile(
 	resultsFunc []jen.Code,
 	usecaseFile *jen.File,
 ) error {
+	varDefs := make([]jen.Code, 0, len(repo.GlobalMockVars)+len(bundle.ModelVars))
+	varDefs = append(varDefs, repo.GlobalMockVars...)
 	if len(bundle.ModelVars) > 0 {
-		usecaseFile.Var().Defs(helper.GenerateMockVars(bundle.ModelVars)...)
+		varDefs = append(varDefs, helper.GenerateMockVars(bundle.ModelVars)...)
+	}
+	if len(varDefs) > 0 {
+		usecaseFile.Var().Defs(varDefs...)
 	}
 
 	usecaseFile.Type().Id(bundle.StructName).Struct(repo.StructFields...)

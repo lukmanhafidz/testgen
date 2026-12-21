@@ -22,22 +22,24 @@ func baseTestConfig(t *testing.T) models.GenConfig {
 
 func TestBuildMockIndex_AutoScan(t *testing.T) {
 	cfg := baseTestConfig(t)
+	cfg.CurrentDir = filepath.Join(cfg.CurrentDir, "examples", "aggregate")
+	cfg.MainPkg = cfg.MainPkg + "/examples/aggregate"
 	idx, err := BuildMockIndex(cfg)
 	require.NoError(t, err)
 
-	pg, ok := idx.Lookup("PostgreRepository", cfg.MainPkg+"/examples/aggregate/repositories/postgre")
+	pg, ok := idx.Lookup("PostgreRepository", cfg.MainPkg+"/repositories/postgre")
 	require.True(t, ok)
 	assert.Equal(t, "MockPostgreRepository", pg.TypeName)
 	assert.Equal(t, "NewMockPostgreRepository", pg.CtorName)
 	assert.Equal(t, tierAutoScan, pg.Tier)
 
-	rd, ok := idx.Lookup("RedisRepository", cfg.MainPkg+"/examples/aggregate/repositories/redis")
+	rd, ok := idx.Lookup("RedisRepository", cfg.MainPkg+"/repositories/redis")
 	require.True(t, ok)
 	assert.Equal(t, "MockRedisRepository", rd.TypeName)
 	assert.Equal(t, "NewMockRedisRepository", rd.CtorName)
 	assert.Equal(t, tierAutoScan, rd.Tier)
 
-	_, foundMars := idx.Lookup("HostMarsInterface", cfg.MainPkg+"/examples/aggregate/hosts/mars")
+	_, foundMars := idx.Lookup("HostMarsInterface", cfg.MainPkg+"/hosts/mars")
 	assert.False(t, foundMars, "testmocks directory should not be auto-scanned")
 }
 

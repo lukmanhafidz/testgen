@@ -237,9 +237,11 @@ Contains `MockDBConn(db *gorm.DB, isCommit, isRollback bool) (*gorm.DB, sqlmock.
 
 1. **Built-in provider**: `*gorm.DB` (`testhelper.MockDBConn`), `zerolog.Logger` (`zerolog.Nop()`), `*slog.Logger` (`slog.Default()`), and `context.Context` (`context.Background()`).
 2. **Explicit mock override**: A tier-0 mapping supplied via `-mocks=InterfaceName=path`.
-3. **Aggregate constructor**: A local package type with an exported constructor returning that type (preferring `New*`, `Initialize*`, or `Init*`). `testgen` recurses into the constructor's parameters and exposes every leaf mock on the generated test repo struct.
-4. **Interface mock**: Local interface types are looked up in the mock index (emitting a `// TODO: no mock found ...` zero-value variable and stderr warning if missing).
-5. **Zero value**: Plain structs, non-local types without mocks, or types hitting the cycle/depth guard.
+3. **Manual interface mock**: A tier-1 mock supplied via `-mocks=path` (file or directory).
+4. **Aggregate container interface**: A local interface with a constructor whose mocked parameters are sub-packages, manually specified via `-mocks`, or exposed via pure zero-arg getter methods. This keeps container interfaces like `repositories.Repository` expanded even when a tier-2 auto-scanned mock exists for the container itself.
+5. **Auto-scanned interface mock**: A tier-2 mock discovered under a `mocks/` directory for interface types (and non-local types), so leaf interfaces with their own constructors are mocked instead of expanded.
+6. **Local aggregate constructor**: Local package types with an exported constructor returning that type (preferring `New*`, `Initialize*`, or `Init*`), including structs and unmocked interfaces as a fallback (printing a `note:` to stderr). `testgen` recurses into the constructor's parameters; nested leaf mocks are declared as package-level `var`s in `tests/usecase_test.go` while `*TestRepo` keeps only the usecase's top-level fields.
+7. **Missing mock / zero value**: Interfaces without mocks or constructors emit a `// TODO: no mock found ...` zero-value variable and stderr warning; plain structs, non-local types without mocks, or types hitting the cycle/depth guard use zero values.
 
 Shared dependencies (such as a logger passed to the usecase, repository, and host constructors) are deduplicated and initialized once.
 

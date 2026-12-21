@@ -173,45 +173,116 @@ func (r *depResolver) classifyNode(node *DepNode, depth int) {
 	}
 
 	pkgInfo := r.loader.Load(node.ImportPath)
-	if pkgInfo != nil {
-		if ctor := findPackageConstructor(pkgInfo, node.TypeName); ctor != nil {
-			node.Kind = KindAggregate
-			node.CtorImportPath = pkgInfo.ImportPath
-			node.CtorName = ctor.Name.Name
-			childImports := pkgInfo.FuncImports[ctor]
-			for _, p := range expandParams(ctor.Type.Params) {
-				child := r.resolveParam(p.expr, childImports, pkgInfo.ImportPath, depth+1)
-				if child != nil {
-					node.Children = append(node.Children, child)
-				}
-			}
+	ifaceType, isIface := lookupPackageInterface(pkgInfo, node.TypeName)
+
+	if isIface || pkgInfo == nil {
+		if mockEntry, ok := r.mockIndex.LookupWithMaxTier(node.TypeName, node.ImportPath, tierManual); ok {
+			node.Kind = KindMock
+			node.Mock = mockEntry
 			return
 		}
-
-		if ts, ok := pkgInfo.Types[node.TypeName]; ok {
-			if _, isIface := ts.Type.(*ast.InterfaceType); isIface {
-				if mockEntry, ok := r.mockIndex.Lookup(node.TypeName, node.ImportPath); ok {
-					node.Kind = KindMock
-					node.Mock = mockEntry
-					return
-				}
-				fmt.Fprintf(os.Stderr, "warning: no mock found for %s; pass it with -mocks\n", node.TypeKey)
-				node.Kind = KindMissingMock
-				return
-			}
-		}
-
-		node.Kind = KindValue
-		return
 	}
 
-	if mockEntry, ok := r.mockIndex.Lookup(node.TypeName, node.ImportPath); ok {
-		node.Kind = KindMock
-		node.Mock = mockEntry
+	if isIface && pkgInfo != nil {
+		if ctor := findPackageConstructor(pkgInfo, node.TypeName); ctor != nil && r.isAggregateInterface(pkgInfo, ifaceType, ctor, node.TypeName) {
+			r.expandAggregate(node, pkgInfo, ctor, depth)
+			return
+		}
+	}
+
+	if isIface || pkgInfo == nil {
+		if mockEntry, ok := r.mockIndex.Lookup(node.TypeName, node.ImportPath); ok {
+			node.Kind = KindMock
+			node.Mock = mockEntry
+			return
+		}
+	}
+
+	if pkgInfo != nil {
+		if ctor := findPackageConstructor(pkgInfo, node.TypeName); ctor != nil {
+			if isIface {
+				fmt.Fprintf(os.Stderr, "note: no mock found for %s; expanding constructor %s.%s (pass -mocks to mock it)\n",
+					node.TypeKey, pkgInfo.Name, ctor.Name.Name)
+			}
+			r.expandAggregate(node, pkgInfo, ctor, depth)
+			return
+		}
+	}
+
+	if isIface {
+		fmt.Fprintf(os.Stderr, "warning: no mock found for %s; pass it with -mocks\n", node.TypeKey)
+		node.Kind = KindMissingMock
 		return
 	}
 
 	node.Kind = KindValue
+}
+
+func (r *depResolver) expandAggregate(node *DepNode, pkgInfo *PackageInfo, ctor *ast.FuncDecl, depth int) {
+	node.Kind = KindAggregate
+	node.CtorImportPath = pkgInfo.ImportPath
+	node.CtorName = ctor.Name.Name
+	childImports := pkgInfo.FuncImports[ctor]
+	for _, p := range expandParams(ctor.Type.Params) {
+		child := r.resolveParam(p.expr, childImports, pkgInfo.ImportPath, depth+1)
+		if child != nil {
+			node.Children = append(node.Children, child)
+		}
+	}
+}
+
+func lookupPackageInterface(pkgInfo *PackageInfo, typeName string) (*ast.InterfaceType, bool) {
+	if pkgInfo == nil {
+		return nil, false
+	}
+	ts, ok := pkgInfo.Types[typeName]
+	if !ok {
+		return nil, false
+	}
+	ifaceType, isIface := ts.Type.(*ast.InterfaceType)
+	return ifaceType, isIface
+}
+
+func (r *depResolver) isAggregateInterface(pkgInfo *PackageInfo, ifaceType *ast.InterfaceType, ctor *ast.FuncDecl, selfTypeName string) bool {
+	if pkgInfo == nil || ctor == nil || ctor.Type == nil {
+		return false
+	}
+	childImports := pkgInfo.FuncImports[ctor]
+	pureGetters := isPureGetterInterface(ifaceType)
+
+	for _, p := range expandParams(ctor.Type.Params) {
+		_, childImpPath, _, _, childTypeName, _ := r.describeType(p.expr, childImports, pkgInfo.ImportPath)
+		if childTypeName == "" {
+			continue
+		}
+		if childImpPath == pkgInfo.ImportPath && childTypeName == selfTypeName {
+			continue
+		}
+		childMock, hasMock := r.mockIndex.Lookup(childTypeName, childImpPath)
+		if !hasMock {
+			continue
+		}
+		if strings.HasPrefix(childImpPath, pkgInfo.ImportPath+"/") || childMock.Tier <= tierManual || pureGetters {
+			return true
+		}
+	}
+	return false
+}
+
+func isPureGetterInterface(ifaceType *ast.InterfaceType) bool {
+	if ifaceType == nil || ifaceType.Methods == nil || len(ifaceType.Methods.List) == 0 {
+		return false
+	}
+	for _, field := range ifaceType.Methods.List {
+		fnType, ok := field.Type.(*ast.FuncType)
+		if !ok {
+			return false
+		}
+		if countFieldList(fnType.Params) != 0 || countFieldList(fnType.Results) != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *depResolver) describeType(expr ast.Expr, imports map[string]string, ctxImportPath string) (typeKey, impPath, pkgAlias, srcAlias, typeName string, isPtr bool) {
