@@ -18,8 +18,13 @@ import (
 
 func main() {
 	FilePaths := helper.GetFilePaths()
-	cfg := loadGenConfig(FilePaths[0])
-	bundle := scanUsecaseFiles(FilePaths)
+	parsedFiles := make([]*ast.File, len(FilePaths))
+	for i, fp := range FilePaths {
+		parsedFiles[i] = parser.ParseFileAST(fp)
+	}
+
+	cfg := loadGenConfig(parsedFiles[0])
+	bundle := scanUsecaseFiles(FilePaths, parsedFiles)
 	parser.ResolveConfigImports(&cfg, bundle.MergedImports)
 
 	mockIdx, err := resolver.BuildMockIndex(cfg)
@@ -48,14 +53,14 @@ func main() {
 	}
 }
 
-func loadGenConfig(firstFile string) models.GenConfig {
+func loadGenConfig(firstFile *ast.File) models.GenConfig {
 	CurrentDir, err := os.Getwd()
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	MainPkg := parser.ParseModuleName(CurrentDir)
-	UsecasePkg := parser.ParsePackageAST(firstFile)
+	UsecasePkg := parser.ExtractPackageFromAST(firstFile)
 	usecasePkgPath := strings.Trim(filepath.ToSlash(helper.Package), "/")
 	if usecasePkgPath == "" || usecasePkgPath == "." {
 		usecasePkgPath = UsecasePkg
@@ -73,7 +78,7 @@ func loadGenConfig(firstFile string) models.GenConfig {
 	}
 }
 
-func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
+func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.UsecaseBundle {
 	bundle := &models.UsecaseBundle{
 		FilePaths:         FilePaths,
 		MethodToFile:      map[string]string{},
@@ -83,8 +88,9 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 
 	seenVars := map[string]bool{}
 	var allFuncs []*ast.FuncDecl
-	for _, fp := range FilePaths {
-		imports := parser.ParseImportAST(fp)
+	for i, fp := range FilePaths {
+		node := parsedFiles[i]
+		imports := parser.ExtractImportsFromAST(node)
 		bundle.FileImportsByPath[fp] = imports
 		for impPath, alias := range imports {
 			if _, exists := bundle.MergedImports[impPath]; !exists || alias != "" {
@@ -93,13 +99,13 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 		}
 
 		if bundle.StructType == nil {
-			bundle.StructType, bundle.RawStructName = getters.GetStructType(fp)
+			bundle.StructType, bundle.RawStructName = getters.GetStructType(node)
 		}
 		if bundle.InterfaceType == nil {
-			bundle.InterfaceType, bundle.InterfaceName = getters.GetInterfaceType(fp)
+			bundle.InterfaceType, bundle.InterfaceName = getters.GetInterfaceType(node)
 		}
 
-		funcs := getters.GetFuncType(fp)
+		funcs := getters.GetFuncType(node)
 		allFuncs = append(allFuncs, funcs...)
 		for _, fn := range funcs {
 			if fn != nil && fn.Recv != nil {
@@ -126,13 +132,13 @@ func scanUsecaseFiles(FilePaths []string) *models.UsecaseBundle {
 		}
 	}
 
-	bundle.FuncConsDecl = getters.FindConstructorFunc(allFuncs, bundle.InterfaceName, bundle.RawStructName)
+	bundle.FuncConsDecl = getters.FindConstructorFunc(allFuncs, false, true, bundle.InterfaceName, bundle.RawStructName)
 	if bundle.FuncConsDecl == nil {
 		log.Fatalf("no constructor function found in %v", FilePaths)
 	}
 
-	bundle.StructName = helper.NormalizeStructName(bundle.RawStructName)
-	bundle.ConstructName = parser.BuildConstructName(bundle.FuncConsDecl.Name.Name)
+	bundle.StructName = helper.NormalizeTestRepoName(bundle.RawStructName)
+	bundle.ConstructName = helper.NormalizeTestRepoName(bundle.FuncConsDecl.Name.Name)
 	bundle.InitFuncName = parser.BuildInitFuncName(bundle.FuncConsDecl.Name.Name)
 
 	return bundle

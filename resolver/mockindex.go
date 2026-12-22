@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/models"
 )
 
@@ -248,11 +249,11 @@ func (idx *MockIndex) pickBest(candidates []MockEntry, ifaceImportPath string) M
 }
 
 func (idx *MockIndex) dirForImportPath(impPath string) string {
-	if idx.mainPkg == "" || !strings.HasPrefix(impPath, idx.mainPkg+"/") {
+	dir, ok := helper.LocalDirForImport(idx.rootAbs, idx.mainPkg, impPath)
+	if !ok {
 		return ""
 	}
-	rel := strings.TrimPrefix(impPath, idx.mainPkg+"/")
-	return filepath.Join(idx.rootAbs, filepath.FromSlash(rel))
+	return dir
 }
 
 func (idx *MockIndex) localityRank(entry MockEntry, ifaceDir string) int {

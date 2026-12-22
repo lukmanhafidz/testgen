@@ -30,13 +30,11 @@ func ParseFileAST(pathDir string) *ast.File {
 	return node
 }
 
-func ParseTypeAST(typeAST ast.Expr, filepath string) *ast.TypeSpec {
+// ExtractTypeFromAST finds the first interface or struct TypeSpec matching typeAST in node.
+func ExtractTypeFromAST(typeAST ast.Expr, node *ast.File) *ast.TypeSpec {
 	var result *ast.TypeSpec
 
-	node := ParseFileAST(filepath)
-	// Walk the AST to find type declarations
 	ast.Inspect(node, func(n ast.Node) bool {
-		// Look for Type Specifications (e.g., type Name interface)
 		typeSpec, ok := n.(*ast.TypeSpec)
 		if !ok || result != nil {
 			return true
@@ -66,20 +64,15 @@ func ParseTypeAST(typeAST ast.Expr, filepath string) *ast.TypeSpec {
 	return result
 }
 
-func ParseFuncAST(filepath string) []*ast.FuncDecl {
+// ExtractFuncsFromAST collects all function declarations in node.
+func ExtractFuncsFromAST(node *ast.File) []*ast.FuncDecl {
 	var result []*ast.FuncDecl
 
-	node := ParseFileAST(filepath)
-	// Walk the AST to find func declarations
 	ast.Inspect(node, func(n ast.Node) bool {
-		// Look for Type Specifications (e.g., type Name interface)
 		funcSpec, ok := n.(*ast.FuncDecl)
 		if !ok {
 			return true
 		}
-
-		// fmt.Printf("- %s\n", funcSpec.Name)
-
 		result = append(result, funcSpec)
 		return true
 	})
@@ -87,12 +80,11 @@ func ParseFuncAST(filepath string) []*ast.FuncDecl {
 	return result
 }
 
-func ParseImportAST(filePath string) map[string]string {
+// ExtractImportsFromAST extracts import path -> alias pairs from node.
+func ExtractImportsFromAST(node *ast.File) map[string]string {
 	result := map[string]string{}
 
-	node := ParseFileAST(filePath)
 	ast.Inspect(node, func(n ast.Node) bool {
-		// Check if the node is a General Declaration (import, const, var, type)
 		if decl, ok := n.(*ast.GenDecl); ok && decl.Tok == token.IMPORT {
 			for _, spec := range decl.Specs {
 				if importSpec, ok := spec.(*ast.ImportSpec); ok {
@@ -113,15 +105,17 @@ func ParseImportAST(filePath string) map[string]string {
 	return result
 }
 
-func ParsePackageAST(filePath string) string {
-	result := ""
+// ParseImportAST parses filePath and returns its import path -> alias map.
+func ParseImportAST(filePath string) map[string]string {
+	return ExtractImportsFromAST(ParseFileAST(filePath))
+}
 
-	node := ParseFileAST(filePath)
+// ExtractPackageFromAST returns the declared package name of node.
+func ExtractPackageFromAST(node *ast.File) string {
 	if node != nil && node.Name != nil {
-		result = node.Name.Name
+		return node.Name.Name
 	}
-
-	return result
+	return ""
 }
 
 // ParseDirPackageName returns the declared package name for non-test Go files in dirPath.
@@ -180,9 +174,8 @@ func ResolvePkgImport(pkgName string, imports map[string]string, MainPkg, Curren
 		if path.Base(importPath) == pkgName && !importAliasMap[pkgName] {
 			return importPath, ""
 		}
-		if strings.HasPrefix(importPath, MainPkg+"/") {
-			relDir := strings.TrimPrefix(importPath, MainPkg+"/")
-			if ParseDirPackageName(filepath.Join(CurrentDir, filepath.FromSlash(relDir))) == pkgName {
+		if dir, ok := helper.LocalDirForImport(CurrentDir, MainPkg, importPath); ok {
+			if ParseDirPackageName(dir) == pkgName {
 				return importPath, ""
 			}
 		}

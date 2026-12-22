@@ -9,13 +9,6 @@ import (
 	"github.com/lukmanhafidz/testgen/models"
 )
 
-func BuildConstructName(consName string) string {
-	if strings.Contains(consName, "Usecase") {
-		return strings.ReplaceAll(consName, "Usecase", "TestRepo")
-	}
-	return consName + "TestRepo"
-}
-
 // BuildInitFuncName creates the init-data function name without duplicating "init".
 func BuildInitFuncName(consName string) string {
 	if consName == "" {

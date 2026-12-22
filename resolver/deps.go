@@ -5,11 +5,12 @@ import (
 	"go/ast"
 	"go/token"
 	"os"
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lukmanhafidz/testgen/getters"
+	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/models"
 	"github.com/lukmanhafidz/testgen/parser"
 )
@@ -184,7 +185,7 @@ func (r *depResolver) classifyNode(node *DepNode, depth int) {
 	}
 
 	if isIface && pkgInfo != nil {
-		if ctor := findPackageConstructor(pkgInfo, node.TypeName); ctor != nil && r.isAggregateInterface(pkgInfo, ifaceType, ctor, node.TypeName) {
+		if ctor := getters.FindConstructorFunc(pkgInfo.Funcs, true, false, node.TypeName); ctor != nil && r.isAggregateInterface(pkgInfo, ifaceType, ctor, node.TypeName) {
 			r.expandAggregate(node, pkgInfo, ctor, depth)
 			return
 		}
@@ -199,7 +200,7 @@ func (r *depResolver) classifyNode(node *DepNode, depth int) {
 	}
 
 	if pkgInfo != nil {
-		if ctor := findPackageConstructor(pkgInfo, node.TypeName); ctor != nil {
+		if ctor := getters.FindConstructorFunc(pkgInfo.Funcs, true, false, node.TypeName); ctor != nil {
 			if isIface {
 				fmt.Fprintf(os.Stderr, "note: no mock found for %s; expanding constructor %s.%s (pass -mocks to mock it)\n",
 					node.TypeKey, pkgInfo.Name, ctor.Name.Name)
@@ -397,65 +398,8 @@ func expandParams(fl *ast.FieldList) []paramSpec {
 	return out
 }
 
-func findPackageConstructor(pkg *PackageInfo, typeName string) *ast.FuncDecl {
-	var candidates []*ast.FuncDecl
-	for _, fn := range pkg.Funcs {
-		if fn == nil || fn.Recv != nil || !token.IsExported(fn.Name.Name) {
-			continue
-		}
-		if fn.Type == nil || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 {
-			continue
-		}
-		if matchesSamePkgResult(fn.Type.Results.List[0].Type, typeName) {
-			candidates = append(candidates, fn)
-		}
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-
-	sort.Slice(candidates, func(i, j int) bool {
-		pi := ctorPriority(candidates[i].Name.Name)
-		pj := ctorPriority(candidates[j].Name.Name)
-		if pi != pj {
-			return pi < pj
-		}
-		return candidates[i].Name.Name < candidates[j].Name.Name
-	})
-	return candidates[0]
-}
-
-func matchesSamePkgResult(expr ast.Expr, typeName string) bool {
-	if star, ok := expr.(*ast.StarExpr); ok {
-		expr = star.X
-	}
-	ident, ok := expr.(*ast.Ident)
-	return ok && ident.Name == typeName
-}
-
-func ctorPriority(name string) int {
-	if strings.HasPrefix(name, "New") || strings.HasPrefix(name, "Initialize") || strings.HasPrefix(name, "Init") {
-		return 0
-	}
-	return 1
-}
-
 func lowerCamel(s string) string {
-	var words []string
-	var cur []rune
-	for _, r := range s {
-		if r == '_' || r == '-' || r == '.' || unicode.IsSpace(r) {
-			if len(cur) > 0 {
-				words = append(words, string(cur))
-				cur = nil
-			}
-			continue
-		}
-		cur = append(cur, r)
-	}
-	if len(cur) > 0 {
-		words = append(words, string(cur))
-	}
+	words := helper.SplitIdentifierWords(s)
 	if len(words) == 0 {
 		return s
 	}
@@ -463,7 +407,7 @@ func lowerCamel(s string) string {
 	var b strings.Builder
 	for i, w := range words {
 		if i == 0 {
-			b.WriteString(lowercaseLeadingWord(w))
+			b.WriteString(strings.ToLower(w))
 		} else {
 			r, size := utf8.DecodeRuneInString(w)
 			b.WriteRune(unicode.ToUpper(r))
@@ -471,36 +415,4 @@ func lowerCamel(s string) string {
 		}
 	}
 	return b.String()
-}
-
-func lowercaseLeadingWord(w string) string {
-	runes := []rune(w)
-	if len(runes) == 0 {
-		return ""
-	}
-	allUpper := true
-	for _, r := range runes {
-		if !unicode.IsUpper(r) && !unicode.IsDigit(r) {
-			allUpper = false
-			break
-		}
-	}
-	if allUpper {
-		return strings.ToLower(w)
-	}
-	i := 0
-	for i < len(runes) && unicode.IsUpper(runes[i]) {
-		i++
-	}
-	if i == 0 {
-		return w
-	}
-	if i == 1 {
-		runes[0] = unicode.ToLower(runes[0])
-		return string(runes)
-	}
-	for j := 0; j < i-1; j++ {
-		runes[j] = unicode.ToLower(runes[j])
-	}
-	return string(runes)
 }

@@ -268,8 +268,6 @@ When multiple mock structs match the same interface name, `testgen` selects the 
 ```text
 .
 ├── main.go                  # CLI entrypoint, config loading, and usecase bundle scanning
-├── constants/
-│   └── constants.go         # Unit test mode constants
 ├── examples/
 │   └── aggregate/           # Sample aggregated-constructor usecase fixture
 ├── getters/
@@ -280,15 +278,15 @@ When multiple mock structs match the same interface name, `testgen` selects the 
 │   └── models.go            # Internal config, bundle, and repo metadata structures
 ├── parser/
 │   ├── builder.go           # Method test file builders
+│   ├── builder_test.go      # Unit tests for method test generation and subtest naming
 │   ├── parser.go            # AST parsing and import path resolution
 │   └── writer.go            # Generates tests/main_test.go
-├── resolver/
-│   ├── deps.go              # Recursive constructor dependency resolver
-│   ├── emit.go              # Post-order RepoMetadata emitter and import aliasing
-│   ├── mockindex.go         # Manual and auto-scanned mock indexing and ranking
-│   ├── mockindex_test.go    # Unit tests for MockIndex behavior
-│   ├── pkgscan.go           # Cached local Go package AST loader
-│   └── providers.go         # Built-in provider expressions (*gorm.DB, zerolog, slog, context)
-└── test_helper/
-    └── helper.go            # Reference MockDBConn helper implementation
+└── resolver/
+    ├── deps.go              # Recursive constructor dependency resolver
+    ├── deps_test.go         # Unit tests for dependency resolution and metadata emission
+    ├── emit.go              # Post-order RepoMetadata emitter and import aliasing
+    ├── mockindex.go         # Manual and auto-scanned mock indexing and ranking
+    ├── mockindex_test.go    # Unit tests for MockIndex behavior
+    ├── pkgscan.go           # Cached local Go package AST loader
+    └── providers.go         # Built-in provider expressions (*gorm.DB, zerolog, slog, context)
 ```

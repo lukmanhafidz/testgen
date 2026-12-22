@@ -12,12 +12,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/dave/jennifer/jen"
-	"github.com/lukmanhafidz/testgen/constants"
 	"github.com/lukmanhafidz/testgen/models"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
 )
 
 var (
@@ -194,19 +190,33 @@ func sortedModelKeys(models map[string]string) []string {
 	return keys
 }
 
-// FormatSuccessTestName builds a human-readable "Success <Words>" subtest name from a method name.
-func FormatSuccessTestName(methodName string) string {
-	trimmed := methodName
-	for _, suffix := range []string{"Usecase", "UseCase", "usecase"} {
+// LocalDirForImport maps a module-local import path to its filesystem directory under rootDir.
+func LocalDirForImport(rootDir, mainPkg, importPath string) (string, bool) {
+	if mainPkg == "" || !strings.HasPrefix(importPath, mainPkg+"/") {
+		return "", false
+	}
+	rel := strings.TrimPrefix(importPath, mainPkg+"/")
+	return filepath.Join(rootDir, filepath.FromSlash(rel)), true
+}
+
+func extractTitleWords(name string, suffixes []string, trimDigits bool, maxWords int) []string {
+	trimmed := name
+	if trimDigits {
+		trimmed = strings.TrimRight(trimmed, "0123456789")
+	}
+	for _, suffix := range suffixes {
 		if strings.HasSuffix(trimmed, suffix) {
 			trimmed = strings.TrimSuffix(trimmed, suffix)
 			break
 		}
 	}
 
-	words := splitIdentifierWords(trimmed)
+	words := SplitIdentifierWords(trimmed)
 	if len(words) == 0 {
-		return "Success"
+		return nil
+	}
+	if maxWords > 0 && len(words) > maxWords {
+		words = words[:maxWords]
 	}
 
 	for i, w := range words {
@@ -214,37 +224,26 @@ func FormatSuccessTestName(methodName string) string {
 		runes[0] = unicode.ToUpper(runes[0])
 		words[i] = string(runes)
 	}
+	return words
+}
+
+// FormatSuccessTestName builds a human-readable "Success <Words>" subtest name from a method name.
+func FormatSuccessTestName(methodName string) string {
+	words := extractTitleWords(methodName, []string{"Usecase", "UseCase", "usecase"}, false, 0)
+	if len(words) == 0 {
+		return "Success"
+	}
 	return "Success " + strings.Join(words, " ")
 }
 
 // ExtractMethodSuffix extracts up to 2 PascalCase words from a method name.
 func ExtractMethodSuffix(name string) string {
-	trimmed := strings.TrimRight(name, "0123456789")
-	for _, suffix := range []string{"Usecase", "UseCase", "usecase", "TestRepo"} {
-		if strings.HasSuffix(trimmed, suffix) {
-			trimmed = strings.TrimSuffix(trimmed, suffix)
-			break
-		}
-	}
-
-	words := splitIdentifierWords(trimmed)
-	if len(words) == 0 {
-		return ""
-	}
-	if len(words) > 2 {
-		words = words[:2]
-	}
-
-	var out strings.Builder
-	for _, w := range words {
-		runes := []rune(w)
-		runes[0] = unicode.ToUpper(runes[0])
-		out.WriteString(string(runes))
-	}
-	return out.String()
+	words := extractTitleWords(name, []string{"Usecase", "UseCase", "usecase", "TestRepo"}, true, 2)
+	return strings.Join(words, "")
 }
 
-func splitIdentifierWords(s string) []string {
+// SplitIdentifierWords splits a CamelCase or delimited identifier into individual word tokens.
+func SplitIdentifierWords(s string) []string {
 	var words []string
 	var cur []rune
 	runes := []rune(s)
@@ -325,19 +324,18 @@ func sortModelVars(modelVars []models.ModelVar) []models.ModelVar {
 	return sorted
 }
 
+func modelTypeExpr(mv models.ModelVar) jen.Code {
+	if mv.ImportPath != "" {
+		return jen.Qual(mv.ImportPath, mv.TypeName)
+	}
+	return jen.Id(mv.PkgName).Dot(mv.TypeName)
+}
+
 func GenerateMockVars(modelVars []models.ModelVar) []jen.Code {
 	var codes []jen.Code
 
 	for _, mv := range sortModelVars(modelVars) {
-		if mv.ImportPath != "" {
-			codes = append(codes,
-				jen.Id(mv.VarName).Qual(mv.ImportPath, mv.TypeName),
-			)
-		} else {
-			codes = append(codes,
-				jen.Id(mv.VarName).Id(mv.PkgName).Dot(mv.TypeName),
-			)
-		}
+		codes = append(codes, jen.Id(mv.VarName).Add(modelTypeExpr(mv)))
 	}
 
 	return codes
@@ -363,15 +361,9 @@ func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 			body = append(body, jen.Comment(methodName))
 		}
 		for _, mv := range sortModelVars(grouped[methodName]) {
-			if mv.ImportPath != "" {
-				body = append(body,
-					jen.Id(mv.VarName).Op("=").Qual(mv.ImportPath, mv.TypeName).Op("{}"),
-				)
-			} else {
-				body = append(body,
-					jen.Id(mv.VarName).Op("=").Id(mv.PkgName).Dot(mv.TypeName).Op("{}"),
-				)
-			}
+			body = append(body,
+				jen.Id(mv.VarName).Op("=").Add(modelTypeExpr(mv)).Op("{}"),
+			)
 		}
 	}
 
@@ -406,44 +398,8 @@ func GetFilePaths() []string {
 	return paths
 }
 
-func GetFilePath() string {
-	paths := GetFilePaths()
-	return paths[0]
-}
-func GenerateTx(tx *gorm.DB) (*gorm.DB, sqlmock.Sqlmock) {
-	if constants.MODE == constants.MODE_UNIT_TEST {
-		return MockDBConn(tx)
-	}
-	return tx, nil
-}
-
-func MockDBConn(db *gorm.DB) (*gorm.DB, sqlmock.Sqlmock) {
-	if db != nil {
-		return db, nil
-	}
-
-	sqlDb, mockCfg, err := sqlmock.New()
-	if err != nil {
-		log.Fatalf("an error '%s' was not expected when opening a stub database connection", err)
-	}
-
-	dialector := postgres.New(postgres.Config{
-		DSN:                  "sqlmock_db_0",
-		DriverName:           "postgres",
-		Conn:                 sqlDb,
-		PreferSimpleProtocol: true,
-	})
-
-	gormDb, err := gorm.Open(dialector)
-	if err != nil {
-		log.Fatal("connection error")
-		return nil, nil
-	}
-
-	return gormDb, mockCfg
-}
-
-func NormalizeStructName(raw string) string {
+// NormalizeTestRepoName converts a usecase struct or constructor name into its *TestRepo equivalent.
+func NormalizeTestRepoName(raw string) string {
 	if strings.Contains(raw, "Usecase") {
 		return strings.ReplaceAll(raw, "Usecase", "TestRepo")
 	}
@@ -569,54 +525,6 @@ func WriteMethodTestFiles(
 		}
 	}
 	return nil
-}
-
-func ExtractSelector(expr ast.Expr) (string, string, bool) {
-	isPtr := false
-	if star, ok := expr.(*ast.StarExpr); ok {
-		isPtr = true
-		expr = star.X
-	}
-	if sel, ok := expr.(*ast.SelectorExpr); ok {
-		if pkgIdent, ok := sel.X.(*ast.Ident); ok {
-			return pkgIdent.Name, sel.Sel.Name, isPtr
-		}
-	}
-	return "", "", isPtr
-}
-
-func MatchConstructorParams(
-	cons *ast.FuncDecl,
-	paramExprByType map[string][]jen.Code,
-	fallback []jen.Code,
-) []jen.Code {
-	if cons == nil || cons.Type == nil || cons.Type.Params == nil || len(cons.Type.Params.List) == 0 {
-		return fallback
-	}
-
-	usedIdx := map[string]int{}
-	var params []jen.Code
-	for _, p := range cons.Type.Params.List {
-		pkgAlias, typeName, _ := ExtractSelector(p.Type)
-		if typeName == "" {
-			return fallback
-		}
-		typeKey := pkgAlias + "." + typeName
-		candidates := paramExprByType[typeKey]
-		count := len(p.Names)
-		if count == 0 {
-			count = 1
-		}
-		for i := 0; i < count; i++ {
-			idx := usedIdx[typeKey]
-			if idx >= len(candidates) {
-				return fallback
-			}
-			params = append(params, candidates[idx])
-			usedIdx[typeKey] = idx + 1
-		}
-	}
-	return params
 }
 
 func PickDefaultMethodFile(FilePaths []string) string {

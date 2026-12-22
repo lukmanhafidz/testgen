@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"go/ast"
 	"path"
-	"path/filepath"
-	"strings"
 
 	"github.com/dave/jennifer/jen"
+	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/models"
 	"github.com/lukmanhafidz/testgen/parser"
 )
@@ -248,9 +247,8 @@ func (em *depEmitter) reserveImportAlias(impPath, desired string, forceAlias boo
 }
 
 func (em *depEmitter) pkgNameForImport(impPath string) string {
-	if em.cfg.MainPkg != "" && strings.HasPrefix(impPath, em.cfg.MainPkg+"/") {
-		rel := strings.TrimPrefix(impPath, em.cfg.MainPkg+"/")
-		if name := parser.ParseDirPackageName(filepath.Join(em.cfg.CurrentDir, filepath.FromSlash(rel))); name != "" {
+	if dir, ok := helper.LocalDirForImport(em.cfg.CurrentDir, em.cfg.MainPkg, impPath); ok {
+		if name := parser.ParseDirPackageName(dir); name != "" {
 			return name
 		}
 	}

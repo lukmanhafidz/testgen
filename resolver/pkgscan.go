@@ -2,12 +2,12 @@ package resolver
 
 import (
 	"go/ast"
-	goparser "go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+
+	"github.com/lukmanhafidz/testgen/helper"
+	"github.com/lukmanhafidz/testgen/parser"
 )
 
 // PackageInfo holds parsed AST metadata for a local package inside the module.
@@ -61,11 +61,10 @@ func (l *PackageLoader) Load(importPath string) *PackageInfo {
 }
 
 func (l *PackageLoader) localDir(importPath string) (string, bool) {
-	if l.mainPkg == "" || !strings.HasPrefix(importPath, l.mainPkg+"/") {
+	dir, ok := helper.LocalDirForImport(l.rootAbs, l.mainPkg, importPath)
+	if !ok {
 		return "", false
 	}
-	rel := strings.TrimPrefix(importPath, l.mainPkg+"/")
-	dir := filepath.Join(l.rootAbs, filepath.FromSlash(rel))
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
 		return "", false
@@ -74,12 +73,11 @@ func (l *PackageLoader) localDir(importPath string) (string, bool) {
 }
 
 func parsePackageDir(dir, importPath string) *PackageInfo {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	files := parseNonTestGoFiles(dir)
+	if len(files) == 0 {
 		return nil
 	}
 
-	fset := token.NewFileSet()
 	info := &PackageInfo{
 		ImportPath:  importPath,
 		Dir:         dir,
@@ -87,31 +85,14 @@ func parsePackageDir(dir, importPath string) *PackageInfo {
 		FuncImports: map[*ast.FuncDecl]map[string]string{},
 	}
 
-	parsedAny := false
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		filePath := filepath.Join(dir, name)
-		fileNode, err := goparser.ParseFile(fset, filePath, nil, goparser.AllErrors)
-		if err != nil || fileNode == nil {
-			continue
-		}
-		parsedAny = true
+	for _, fileNode := range files {
 		if info.Name == "" && fileNode.Name != nil {
 			info.Name = fileNode.Name.Name
 		}
-		fileImports := extractImportsFromFile(fileNode)
+		fileImports := parser.ExtractImportsFromAST(fileNode)
 		collectFileDecls(fileNode, fileImports, info)
 	}
 
-	if !parsedAny {
-		return nil
-	}
 	return info
 }
 
@@ -132,30 +113,4 @@ func collectFileDecls(fileNode *ast.File, fileImports map[string]string, info *P
 			info.FuncImports[d] = fileImports
 		}
 	}
-}
-
-func extractImportsFromFile(node *ast.File) map[string]string {
-	result := map[string]string{}
-	for _, decl := range node.Decls {
-		genDecl, ok := decl.(*ast.GenDecl)
-		if !ok || genDecl.Tok != token.IMPORT {
-			continue
-		}
-		for _, spec := range genDecl.Specs {
-			impSpec, ok := spec.(*ast.ImportSpec)
-			if !ok {
-				continue
-			}
-			impPath, err := strconv.Unquote(impSpec.Path.Value)
-			if err != nil {
-				impPath = strings.Trim(impSpec.Path.Value, `"`)
-			}
-			alias := ""
-			if impSpec.Name != nil {
-				alias = impSpec.Name.Name
-			}
-			result[impPath] = alias
-		}
-	}
-	return result
 }
