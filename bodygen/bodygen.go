@@ -1,7 +1,6 @@
 package bodygen
 
 import (
-	"fmt"
 	"go/ast"
 
 	"github.com/dave/jennifer/jen"
@@ -24,80 +23,7 @@ func BuildMethodBody(
 	repo *models.RepoMetadata,
 	targetFile *jen.File,
 ) []jen.Code {
-	fn := bundle.MethodDecls[methodIdent]
-	structFields := collectStructFieldSet(bundle.StructType)
-	params, results := extractMethodSignature(methodIdent, bundle, cfg)
-
-	var stmts []jen.Code
-	var usedMocks []string
-	seenMocks := map[string]bool{}
-	needsMockDB := false
-	usedMockPkg := false
-
-	if fn != nil && fn.Body != nil && fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
-		recvName := fn.Recv.List[0].Names[0].Name
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-
-			if binding, found := matchMockBinding(sel, recvName, repo.MockBindings); found {
-				if !seenMocks[binding.VarExpr] {
-					seenMocks[binding.VarExpr] = true
-					usedMocks = append(usedMocks, binding.VarExpr)
-				}
-				usedMockPkg = true
-				expStmt, usesDB := buildMockExpectation(binding, sel.Sel.Name, len(call.Args), methodIdent, bundle.ModelVars, targetFile)
-				if usesDB {
-					needsMockDB = true
-				}
-				stmts = append(stmts, expStmt)
-				return true
-			}
-
-			if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == recvName && !structFields[sel.Sel.Name] {
-				stmts = append(stmts, jen.Comment(fmt.Sprintf("TODO: calls %s.%s(...)", recvName, sel.Sel.Name)))
-			}
-			return true
-		})
-	}
-
-	if usedMockPkg {
-		targetFile.ImportName(mockPkg, "mock")
-	}
-
-	var out []jen.Code
-	if hasContextParam(params) {
-		out = append(out, jen.Id("ctx").Op(":=").Qual("context", "Background").Params())
-	}
-	if needsMockDB {
-		targetFile.ImportName(cfg.TestHelperPath, "testhelper")
-		targetFile.ImportName(gormPkg, "gorm")
-		out = append(out, jen.List(jen.Id("db"), jen.Id("_")).Op(":=").Qual(cfg.TestHelperPath, "MockDBConn").Params(jen.Nil(), jen.True(), jen.False()))
-	}
-	if len(out) > 0 && len(stmts) > 0 {
-		out = append(out, jen.Line())
-	}
-	out = append(out, stmts...)
-
-	if len(out) > 0 {
-		out = append(out, jen.Line())
-	}
-	out = append(out, buildUsecaseInvocation(methodIdent, params, results, bundle.ModelVars, targetFile)...)
-
-	if len(usedMocks) > 0 {
-		out = append(out, jen.Line())
-		for _, varExpr := range usedMocks {
-			out = append(out, mockReceiverExpr(varExpr).Dot("AssertExpectations").Params(jen.Id("t")))
-		}
-	}
-
-	return out
+	return Analyze(bundle, cfg, repo).BuildMethodBody(methodIdent, targetFile)
 }
 
 func buildMockExpectation(

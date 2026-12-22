@@ -1,7 +1,3 @@
-andromeda.ottopay.id/ottopoint/ottopoint-orm v1.9.1-0.20260302134659-3e50715d0415 h1:iVLkuhJErsKtsuquoCtmzGnAQYJ5cwCUXZ5Y/wfEM+M=
-andromeda.ottopay.id/ottopoint/ottopoint-orm v1.9.1-0.20260302134659-3e50715d0415/go.mod h1:qY3WhhiBr2Obq7brgwESD6JHYXLHusIuPKmdIZxQb9Y=
-andromeda.ottopay.id/ottopoint/ottopoint-shared v1.10.1-0.20260304125334-4b3de66f69c8 h1:S9j/48kGu1QUGZih6KA2klzrnYgXadzc2OgmRsxAuDI=
-andromeda.ottopay.id/ottopoint/ottopoint-shared v1.10.1-0.20260304125334-4b3de66f69c8/go.mod h1:dNM1p+GJAY+JVnRivFL7sbs4oVS0sbfzW7GptDcnr5Q=
 bazil.org/fuse v0.0.0-20160811212531-371fbbdaa898/go.mod h1:Xbm+BRKSBEpa4q4hTSxohYNQpsxXPbPry4JJWOB3LB8=
 bazil.org/fuse v0.0.0-20200407214033-5883e5a4b512/go.mod h1:FbcW6z/2VytnFDhZfumh8Ss8zxHE6qpMP5sHTRe0EaM=
 cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMTw=

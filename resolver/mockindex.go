@@ -299,21 +299,14 @@ func pickExplicitMock(ifaceName, pathPart string, found []MockEntry) (MockEntry,
 }
 
 func parseNonTestGoFiles(dir string) []*ast.File {
-	entries, err := os.ReadDir(dir)
+	paths, err := helper.ListNonTestGoFiles(dir)
 	if err != nil {
 		return nil
 	}
 	fset := token.NewFileSet()
 	var files []*ast.File
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		node, err := goparser.ParseFile(fset, filepath.Join(dir, name), nil, goparser.AllErrors)
+	for _, filePath := range paths {
+		node, err := goparser.ParseFile(fset, filePath, nil, goparser.AllErrors)
 		if err != nil || node == nil {
 			continue
 		}

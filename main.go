@@ -37,13 +37,16 @@ func main() {
 	bundle.ModelVars = parser.ResolveModelImports(bundle.ModelVars, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, usecaseFile)
 	repo := resolver.BuildRepoMetadata(bundle, cfg, usecaseFile, mockIdx)
 
+	var bodyPlan *bodygen.Plan
 	var bodyFn func(methodIdent string, targetFile *jen.File) []jen.Code
 	if cfg.GenBody {
-		bodyFn = func(methodIdent string, targetFile *jen.File) []jen.Code {
-			return bodygen.BuildMethodBody(methodIdent, bundle, cfg, repo, targetFile)
-		}
+		bodyPlan = bodygen.Analyze(bundle, cfg, repo)
+		bodyFn = bodyPlan.BuildMethodBody
 	}
 	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo, bodyFn)
+	if bodyPlan != nil {
+		bodyPlan.AppendHelperFuncs(&methodFileOrder, methodTestFiles, methodFuncsByOut)
+	}
 
 	allOutputFiles := helper.CollectOutputFiles(usecaseFile, methodFileOrder, methodTestFiles, cfg)
 	helper.RegisterModelImports(bundle.ModelVars, allOutputFiles...)
@@ -98,6 +101,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 	}
 
 	seenVars := map[string]bool{}
+	interfaceFile := FilePaths[0]
 	var allFuncs []*ast.FuncDecl
 	for i, fp := range FilePaths {
 		node := parsedFiles[i]
@@ -114,6 +118,9 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 		}
 		if bundle.InterfaceType == nil {
 			bundle.InterfaceType, bundle.InterfaceName = getters.GetInterfaceType(node)
+			if bundle.InterfaceType != nil {
+				interfaceFile = fp
+			}
 		}
 
 		funcs := getters.GetFuncType(node)
@@ -140,7 +147,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 			if len(method.Names) > 0 {
 				methodName = method.Names[0].Name
 			}
-			bundle.ModelVars = helper.AppendModelVars(bundle.ModelVars, seenVars, getters.GetInterfaceMethodModels(method), FilePaths[0], methodName)
+			bundle.ModelVars = helper.AppendModelVars(bundle.ModelVars, seenVars, getters.GetInterfaceMethodModels(method), interfaceFile, methodName)
 		}
 	}
 

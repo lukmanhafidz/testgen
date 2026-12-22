@@ -51,7 +51,7 @@ go run . -package=<dir> -filename=<file.go>
 Run `testgen` from the root of the target Go module:
 
 ```bash
-testgen -package=<package-dir> -filename=<file1.go[,file2.go]>
+testgen -package=<package-dir> [-filename=<file1.go[,file2.go]>]
 ```
 
 ### CLI Flags
@@ -59,12 +59,18 @@ testgen -package=<package-dir> -filename=<file1.go[,file2.go]>
 | Flag | Required | Description |
 | :--- | :--- | :--- |
 | `-package` | Yes | Directory path of the usecase package relative to the module root (e.g., `usecase/` or `internal/order/usecase`). |
-| `-filename` | Yes | Name(s) of the Go usecase file(s) inside `-package`. Supports comma-separated values or repeated flags. |
+| `-filename` | No | Optional name(s) of the Go usecase file(s) inside `-package` (comma-separated or repeated). If omitted, scans all non-`*_test.go` `.go` files in `-package`. |
 | `-mocks` | No | Manual mock file/directory or explicit `InterfaceName=path` mapping (comma-separated or repeated). Paths must be inside the module root. |
 | `-scan-mocks` | No | Auto-scan directories named `mocks` under the module root (default: `true`). Set `-scan-mocks=false` to use only `-mocks` inputs. |
-| `-gen-body` | No | Generate `RunTest` success-case bodies with `.On(..., mock.Anything).Return(...).Once()`, `.Run(...)` stubs for `Transaction` callbacks and read-prefix out-params, and `AssertExpectations(t)` (default: `true`). Set `-gen-body=false` for empty stubs. |
+| `-gen-body` | No | Generate `RunTest` success-case bodies with `.On(..., mock.Anything).Return(...).Once()`, `.Run(...)` stubs for `Transaction` callbacks and read-prefix out-params, reusable origin-file `mock<Method>()` helpers for cross-calling usecase methods, and `AssertExpectations(t)` (default: `true`). Set `-gen-body=false` for empty stubs. |
 
 ### Examples
+
+**Scan an entire usecase package (excludes `*_test.go`):**
+
+```bash
+testgen -package=internal/order/usecase
+```
 
 **Single usecase file:**
 
@@ -271,7 +277,8 @@ When multiple mock structs match the same interface name, `testgen` selects the 
 ├── main.go                  # CLI entrypoint, config loading, and usecase bundle scanning
 ├── bodygen/
 │   ├── bodygen.go           # AST-based success-case RunTest body generator
-│   ├── bodygen_test.go      # Unit tests for body generation
+│   ├── bodygen_test.go      # Unit tests for body generation and 2-pass helpers
+│   ├── plan.go              # Two-pass call graph analysis and origin-file mock helper emitter
 │   └── values.go            # ModelVar matching, type formatting, and zero-value helpers
 ├── examples/
 │   └── aggregate/           # Sample aggregated-constructor usecase fixture

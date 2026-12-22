@@ -57,7 +57,6 @@ func BuildMethodTestFiles(
 		}
 
 		methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
-			Line().
 			Func().
 			Params(jen.Id("r").Op("*").Id(bundle.StructName)).
 			Id(methodName).
@@ -70,7 +69,8 @@ func BuildMethodTestFiles(
 					jen.Lit(helper.FormatSuccessTestName(methodIdent)),
 					jen.Func().Params(jen.Id("t").Op("*").Qual("testing", "T")).Block(bodyStmts...),
 				),
-			))
+			).
+			Line())
 
 		testFunc := jen.Id(bundle.StructName+"Test").
 			Dot(methodName).

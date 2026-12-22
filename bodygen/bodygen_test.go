@@ -222,3 +222,198 @@ func (u *approvalUsecase) UpdateStatus() error {
 	assert.Contains(t, out, "require.NoError(t, usecase.UpdateStatus())")
 	assert.Contains(t, out, "r.approvalRepo.AssertExpectations(t)")
 }
+
+func TestPlan_TwoPassHelpersAndPureLogicFiltering(t *testing.T) {
+	inquirySrc := `package usecases
+import "context"
+type usecase struct {
+	Repo any
+	Host any
+}
+func (u *usecase) DoTheJobInquiry(ctx context.Context) error {
+	u.validateInput()
+	if err := u.Repo.GetPostgre().Ping(ctx); err != nil {
+		return err
+	}
+	if err := u.TransactionSuccessAndSetPaymentToMars(ctx); err != nil {
+		return err
+	}
+	return u.ExternalHelper(ctx)
+}
+func (u *usecase) validateInput() bool {
+	return true
+}
+`
+	paymentSrc := `package usecases
+import "context"
+type usecase struct {
+	Repo any
+	Host any
+}
+func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) error {
+	return u.Host.GetMarsHost().SetDfStatus(ctx)
+}
+`
+	inquiryFn, st, inquiryImports := parseSnippetFunc(t, inquirySrc, "DoTheJobInquiry")
+	validateFn, _, _ := parseSnippetFunc(t, inquirySrc, "validateInput")
+	paymentFn, _, paymentImports := parseSnippetFunc(t, paymentSrc, "TransactionSuccessAndSetPaymentToMars")
+
+	bundle := &models.UsecaseBundle{
+		FilePaths:  []string{"usecases/v1/inquiry.go", "usecases/v1/payment.go"},
+		StructType: st,
+		StructName: "usecaseTestRepo",
+		MethodDecls: map[string]*ast.FuncDecl{
+			"DoTheJobInquiry":                       inquiryFn,
+			"validateInput":                         validateFn,
+			"TransactionSuccessAndSetPaymentToMars": paymentFn,
+		},
+		MethodToFile: map[string]string{
+			"DoTheJobInquiry":                       "usecases/v1/inquiry.go",
+			"validateInput":                         "usecases/v1/inquiry.go",
+			"TransactionSuccessAndSetPaymentToMars": "usecases/v1/payment.go",
+		},
+		FileImportsByPath: map[string]map[string]string{
+			"usecases/v1/inquiry.go": inquiryImports,
+			"usecases/v1/payment.go": paymentImports,
+		},
+		MergedImports: inquiryImports,
+	}
+	cfg := models.GenConfig{
+		UsecasePkg:     "usecases",
+		TestHelperPath: "example.com/app/tests/helper",
+	}
+	repo := &models.RepoMetadata{
+		MockBindings: map[string]models.MockBinding{
+			"Repo.GetPostgre": {
+				VarExpr: "mockPostgreRepository",
+				Methods: map[string]models.MockMethodSig{
+					"Ping": {Name: "Ping", Params: []models.MockTypeRef{{IsContext: true}}, Results: []models.MockTypeRef{{IsError: true}}},
+				},
+			},
+			"Host.GetMarsHost": {
+				VarExpr: "mockHostMarsInterface",
+				Methods: map[string]models.MockMethodSig{
+					"SetDfStatus": {Name: "SetDfStatus", Params: []models.MockTypeRef{{IsContext: true}}, Results: []models.MockTypeRef{{IsError: true}}},
+				},
+			},
+		},
+	}
+
+	plan := Analyze(bundle, cfg, repo)
+
+	assert.True(t, plan.helperSet["TransactionSuccessAndSetPaymentToMars"])
+	assert.False(t, plan.helperSet["validateInput"])
+	assert.False(t, plan.helperSet["DoTheJobInquiry"])
+
+	// Caller body calls helper, skips pure logic helper, TODOs unscanned helper, and asserts transitive mocks.
+	inquiryFile := jen.NewFile("tests")
+	inquiryOut := renderBody(t, plan.BuildMethodBody("DoTheJobInquiry", inquiryFile), inquiryFile)
+	assert.Contains(t, inquiryOut, `mockPostgreRepository.On("Ping", mock.Anything).Return(nil).Once()`)
+	assert.Contains(t, inquiryOut, "r.mockTransactionSuccessAndSetPaymentToMars()")
+	assert.NotContains(t, inquiryOut, "validateInput")
+	assert.Contains(t, inquiryOut, "// TODO: calls u.ExternalHelper(...)")
+	assert.Contains(t, inquiryOut, "mockPostgreRepository.AssertExpectations(t)")
+	assert.Contains(t, inquiryOut, "mockHostMarsInterface.AssertExpectations(t)")
+
+	// Origin method test reuses the helper without duplicating .On("SetDfStatus", ...).
+	paymentFile := jen.NewFile("tests")
+	paymentOut := renderBody(t, plan.BuildMethodBody("TransactionSuccessAndSetPaymentToMars", paymentFile), paymentFile)
+	assert.Contains(t, paymentOut, "r.mockTransactionSuccessAndSetPaymentToMars()")
+	assert.NotContains(t, paymentOut, `.On("SetDfStatus"`)
+	assert.Contains(t, paymentOut, "mockHostMarsInterface.AssertExpectations(t)")
+
+	// AppendHelperFuncs emits the helper in payment_test.go (the origin file).
+	fileOrder := []string{"inquiry_test.go", "payment_test.go"}
+	testFiles := map[string]*jen.File{
+		"inquiry_test.go": jen.NewFile("tests"),
+		"payment_test.go": jen.NewFile("tests"),
+	}
+	funcsByOut := map[string][]jen.Code{}
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut)
+
+	require.Len(t, funcsByOut["payment_test.go"], 1)
+	require.Empty(t, funcsByOut["inquiry_test.go"])
+	for _, fn := range funcsByOut["payment_test.go"] {
+		testFiles["payment_test.go"].Add(fn)
+	}
+	testFiles["payment_test.go"].Func().Id("initData").Params().Block().Line()
+	var helperBuf bytes.Buffer
+	require.NoError(t, testFiles["payment_test.go"].Render(&helperBuf))
+	helperOut := helperBuf.String()
+	assert.Contains(t, helperOut, "func (r *usecaseTestRepo) mockTransactionSuccessAndSetPaymentToMars() {")
+	assert.Contains(t, helperOut, `mockHostMarsInterface.On("SetDfStatus", mock.Anything).Return(nil).Once()`)
+	assert.Contains(t, helperOut, "}\n\nfunc initData()")
+	assert.NotContains(t, helperOut, "}\nfunc ")
+}
+
+func TestPlan_HelperNeedsDB(t *testing.T) {
+	src := `package usecase
+import "gorm.io/gorm"
+type approvalUsecase struct {
+	approvalRepo any
+}
+func (u *approvalUsecase) UpdateStatus() error {
+	return u.saveSchedulerApproval()
+}
+func (u *approvalUsecase) saveSchedulerApproval() error {
+	return u.approvalRepo.Transaction(func(tx *gorm.DB) error {
+		return nil
+	})
+}
+`
+	updateFn, st, imports := parseSnippetFunc(t, src, "UpdateStatus")
+	saveFn, _, _ := parseSnippetFunc(t, src, "saveSchedulerApproval")
+
+	bundle := &models.UsecaseBundle{
+		FilePaths:  []string{"approval.go"},
+		StructType: st,
+		StructName: "approvalTestRepo",
+		MethodDecls: map[string]*ast.FuncDecl{
+			"UpdateStatus":          updateFn,
+			"saveSchedulerApproval": saveFn,
+		},
+		MethodToFile: map[string]string{
+			"UpdateStatus":          "approval.go",
+			"saveSchedulerApproval": "approval.go",
+		},
+		FileImportsByPath: map[string]map[string]string{"approval.go": imports},
+		MergedImports:     imports,
+	}
+	cfg := models.GenConfig{
+		UsecasePkg:     "usecase",
+		TestHelperPath: "example.com/app/tests/helper",
+	}
+	repo := &models.RepoMetadata{
+		MockBindings: map[string]models.MockBinding{
+			"approvalRepo": {
+				VarExpr: "r.approvalRepo",
+				IsField: true,
+				Methods: map[string]models.MockMethodSig{
+					"Transaction": {
+						Name:    "Transaction",
+						Params:  []models.MockTypeRef{{IsGormTxFn: true}},
+						Results: []models.MockTypeRef{{IsError: true}},
+					},
+				},
+			},
+		},
+	}
+
+	plan := Analyze(bundle, cfg, repo)
+	assert.True(t, plan.NeedsDB("UpdateStatus"))
+	assert.True(t, plan.NeedsDB("saveSchedulerApproval"))
+
+	callerFile := jen.NewFile("tests")
+	callerOut := renderBody(t, plan.BuildMethodBody("UpdateStatus", callerFile), callerFile)
+	assert.Contains(t, callerOut, "db, _ := testhelper.MockDBConn(nil, true, false)")
+	assert.Contains(t, callerOut, "r.mockSaveSchedulerApproval(db)")
+
+	fileOrder := []string{"approval_test.go"}
+	testFiles := map[string]*jen.File{"approval_test.go": jen.NewFile("tests")}
+	funcsByOut := map[string][]jen.Code{}
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut)
+	testFiles["approval_test.go"].Add(funcsByOut["approval_test.go"]...)
+	var buf bytes.Buffer
+	require.NoError(t, testFiles["approval_test.go"].Render(&buf))
+	assert.Contains(t, buf.String(), "func (r *approvalTestRepo) mockSaveSchedulerApproval(db *gorm.DB) {")
+}

@@ -371,32 +371,66 @@ func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 	return body
 }
 
+// ListNonTestGoFiles returns sorted paths of non-test .go files directly inside dir.
+func ListNonTestGoFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
 // GetFilePaths parses -package, -filename, -mocks, -scan-mocks, and -gen-body and returns full usecase file paths.
 func GetFilePaths() []string {
 	var filenames multiStringFlag
 	var mockInputs multiStringFlag
-	flag.Var(&filenames, "filename", "name(s) of usecase file(s), comma-separated or repeated")
+	flag.Var(&filenames, "filename", "optional name(s) of usecase file(s), comma-separated or repeated (defaults to all non-test .go files in -package)")
 	flag.StringVar(&Package, "package", "", "package directory of the usecase file(s)")
 	flag.Var(&mockInputs, "mocks", "manual mock file/dir or Interface=path mapping (comma-separated or repeated)")
 	flag.BoolVar(&ScanMocks, "scan-mocks", true, "auto-scan directories named mocks under module root")
 	flag.BoolVar(&GenBody, "gen-body", true, "generate RunTest success body with mock expectations")
 	flag.Parse()
 
-	if len(filenames) == 0 {
-		log.Fatal("flag filename not found")
-	}
 	if Package == "" {
 		log.Fatal("flag package not found")
 	}
 
-	FileNames = filenames
-	FileName = filenames[0]
-	MockInputs = mockInputs
-
-	paths := make([]string, 0, len(filenames))
-	for _, name := range filenames {
-		paths = append(paths, filepath.Join(Package, name))
+	var paths []string
+	if len(filenames) > 0 {
+		paths = make([]string, 0, len(filenames))
+		for _, name := range filenames {
+			paths = append(paths, filepath.Join(Package, name))
+		}
+		FileNames = filenames
+	} else {
+		discovered, err := ListNonTestGoFiles(Package)
+		if err != nil {
+			log.Fatalf("error scanning package %s: %v", Package, err)
+		}
+		if len(discovered) == 0 {
+			log.Fatalf("no non-test .go files found in package %s", Package)
+		}
+		paths = discovered
+		FileNames = make([]string, 0, len(discovered))
+		for _, p := range discovered {
+			FileNames = append(FileNames, filepath.Base(p))
+		}
 	}
+
+	FileName = FileNames[0]
+	MockInputs = mockInputs
 	return paths
 }
 
@@ -530,7 +564,9 @@ func WriteMethodTestFiles(
 ) error {
 	for i, outName := range methodFileOrder {
 		tf := methodTestFiles[outName]
-		tf.Add(methodFuncsByOut[outName]...)
+		for _, fn := range methodFuncsByOut[outName] {
+			tf.Add(fn)
+		}
 		if i == 0 {
 			tf.Func().
 				Id(InitFuncName).

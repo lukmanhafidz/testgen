@@ -60,7 +60,10 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 
 	methodFile := testFiles["v1.usecase.get-invoices_test.go"]
 	methodFile.ImportName(cfg.UsecaseImportPath, cfg.UsecasePkg)
-	methodFile.Add(funcsByOut["v1.usecase.get-invoices_test.go"]...)
+	for _, fn := range funcsByOut["v1.usecase.get-invoices_test.go"] {
+		methodFile.Add(fn)
+	}
+	methodFile.Func().Id(bundle.InitFuncName).Params().Block().Line()
 	var methodBuf bytes.Buffer
 	require.NoError(t, methodFile.Render(&methodBuf))
 	methodOut := methodBuf.String()
@@ -69,4 +72,6 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 	assert.NotContains(t, methodOut, ") bool {")
 	assert.Contains(t, methodOut, "initializeV1UsecaseData()")
 	assert.Contains(t, methodOut, `RunTest(t, "Success Get Invoices", func(t *testing.T) {`)
+	assert.Contains(t, methodOut, "}\n\nfunc initializeV1UsecaseData()")
+	assert.NotContains(t, methodOut, "}\nfunc ")
 }
