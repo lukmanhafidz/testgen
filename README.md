@@ -10,6 +10,8 @@
 - **Handles common dependencies out of the box**: Automatically provides `*gorm.DB` (via a generated `go-sqlmock` helper), `zerolog.Logger`, `*slog.Logger`, and `context.Context`.
 - **Creates sample data variables**: Collects the request/response models used in your usecase into grouped `mock*` variables and an `init*Data()` function so you can plug in test data easily.
 
+> **P.S.** "Happy path" just means the normal success case—where everything goes right and nothing returns an error.
+
 ## Prerequisites
 
 - **Go 1.25+**
@@ -264,7 +266,7 @@ When `testgen` looks at your constructor parameters, it wires each dependency in
 - **Mock constructors**: Supports mockery-style `New<Mock>(t)` (automatically passes `t *testing.T`) and falls back to `new(mocks.<Mock>)`.
 - **Naming pattern**: `*Usecase` becomes `*TestRepo` (e.g., `orderUsecase` → `orderTestRepo`), `New*`/`Initialize*`/`Init*` becomes `Test*` (e.g., `NewOrderUsecase` → `TestOrderUsecase`), and data setup is named `init<Constructor>Data()`.
 - **Smart filtering**: Standard library packages, common frameworks (Fiber, Gin, Echo, GORM, loggers, etc.), and non-model folders (`constants`, `common`, `repository`, `mocks`, `helper`) are skipped when creating `mock*` data variables.
-- **Cross-calling methods**: If one usecase method calls another method on the same usecase, `testgen` generates a reusable `mock<Method>()` helper in that method's test file and reuses it.
+- **Cross-calling methods**: If one usecase method calls another method on the same usecase, `testgen` generates a reusable `mock<Method>()` helper in that method's test file and reuses it. When the helper has error-returning mock calls (or calls another helper that does), it also generates an optional `mock<Method>Opts` struct with early returns so you can easily inject errors in negative test cases.
 
 ## Project Structure
 

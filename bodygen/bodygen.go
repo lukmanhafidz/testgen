@@ -33,6 +33,7 @@ func buildMockExpectation(
 	methodIdent string,
 	modelVars []models.ModelVar,
 	targetFile *jen.File,
+	errFieldName string,
 ) (jen.Code, bool) {
 	sig, hasSig := binding.Methods[calledMethod]
 	onArgs := make([]jen.Code, 0, 1+argCount)
@@ -47,24 +48,43 @@ func buildMockExpectation(
 	if hasSig {
 		if txIdx := findGormTxParamIndex(sig.Params); txIdx >= 0 {
 			usesDB = true
-			chain = chain.Dot("Run").Params(jen.Func().Params(jen.Id("args").Qual(mockPkg, "Arguments")).Block(
+			runStmts := []jen.Code{
 				jen.Id("fn").Op(":=").Id("args").Dot("Get").Params(jen.Lit(txIdx)).Assert(
 					jen.Func().Params(jen.Id("tx").Op("*").Qual(gormPkg, "DB")).Error(),
 				),
 				jen.Id("_").Op("=").Id("fn").Params(jen.Id("db")),
-			))
+			}
+			if errFieldName != "" {
+				runStmts = []jen.Code{
+					jen.If(jen.Id("opt").Dot(errFieldName).Op("==").Nil()).Block(runStmts...),
+				}
+			}
+
+			chain = chain.Dot("Run").Params(jen.Func().Params(jen.Id("args").Qual(mockPkg, "Arguments")).Block(runStmts...))
 		} else if outIdx, outRef, ok := findOutParam(calledMethod, sig); ok {
 			valRef := outRef
 			valRef.IsPtr = false
-			chain = chain.Dot("Run").Params(jen.Func().Params(jen.Id("args").Qual(mockPkg, "Arguments")).Block(
+			runStmts := []jen.Code{
 				jen.Id("arg").Op(":=").Id("args").Dot("Get").Params(jen.Lit(outIdx)).Assert(typeCodeForRef(outRef, targetFile)),
 				jen.Op("*").Id("arg").Op("=").Add(valueExprForTypeRef(valRef, methodIdent, modelVars, targetFile)),
-			))
+			}
+			if errFieldName != "" {
+				runStmts = []jen.Code{
+					jen.If(jen.Id("opt").Dot(errFieldName).Op("==").Nil()).Block(runStmts...),
+				}
+			}
+
+			chain = chain.Dot("Run").Params(jen.Func().Params(jen.Id("args").Qual(mockPkg, "Arguments")).Block(runStmts...))
 		}
 
 		if len(sig.Results) > 0 {
 			retArgs := make([]jen.Code, 0, len(sig.Results))
 			for _, res := range sig.Results {
+				if res.IsError && errFieldName != "" {
+					retArgs = append(retArgs, jen.Id("opt").Dot(errFieldName))
+					continue
+				}
+
 				retArgs = append(retArgs, valueExprForTypeRef(res, methodIdent, modelVars, targetFile))
 			}
 
@@ -73,6 +93,16 @@ func buildMockExpectation(
 	}
 
 	return chain.Dot("Once").Params(), usesDB
+}
+
+func hasErrorResult(results []models.MockTypeRef) bool {
+	for _, res := range results {
+		if res.IsError {
+			return true
+		}
+	}
+
+	return false
 }
 
 func buildUsecaseInvocation(

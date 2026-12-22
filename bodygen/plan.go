@@ -35,6 +35,13 @@ type methodAnalysis struct {
 	DirectUsesDB bool
 }
 
+type helperOptField struct {
+	StepIndex    int
+	FieldName    string
+	IsNestedOpts bool
+	NestedType   string
+}
+
 // Plan holds the Pass-1 call-graph and mock-usage analysis for all scanned usecase methods.
 type Plan struct {
 	bundle        *models.UsecaseBundle
@@ -44,6 +51,7 @@ type Plan struct {
 	calledByOther map[string]bool
 	helperSet     map[string]bool
 	helperOrder   []string
+	helperOpts    map[string][]helperOptField
 }
 
 // Analyze performs Pass 1 across bundle.MethodDecls to discover cross-calling mock helpers
@@ -56,6 +64,7 @@ func Analyze(bundle *models.UsecaseBundle, cfg models.GenConfig, repo *models.Re
 		methods:       map[string]*methodAnalysis{},
 		calledByOther: map[string]bool{},
 		helperSet:     map[string]bool{},
+		helperOpts:    map[string][]helperOptField{},
 	}
 
 	structFields := collectStructFieldSet(bundle.StructType)
@@ -89,6 +98,12 @@ func Analyze(bundle *models.UsecaseBundle, cfg models.GenConfig, repo *models.Re
 		}
 	}
 
+	for _, name := range p.helperOrder {
+		if fields := p.buildHelperOpts(name); len(fields) > 0 {
+			p.helperOpts[name] = fields
+		}
+	}
+
 	return p
 }
 
@@ -98,8 +113,105 @@ func HelperFuncName(methodName string) string {
 		return "mockHelper"
 	}
 
-	r, size := utf8.DecodeRuneInString(methodName)
-	return "mock" + string(unicode.ToUpper(r)) + methodName[size:]
+	return "mock" + upperFirst(methodName)
+}
+
+// HelperOptsTypeName returns the optional error-injection struct name for a helper method.
+func HelperOptsTypeName(methodName string) string {
+	return HelperFuncName(methodName) + "Opts"
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return ""
+	}
+
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return ""
+	}
+
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToLower(r)) + s[size:]
+}
+
+func uniqueFieldName(base string, counts map[string]int) string {
+	counts[base]++
+	if counts[base] == 1 {
+		return base
+	}
+
+	return fmt.Sprintf("%s%d", base, counts[base])
+}
+
+func (p *Plan) hasHelperOpts(methodName string) bool {
+	return p.hasHelperOptsVisit(methodName, map[string]bool{})
+}
+
+func (p *Plan) hasHelperOptsVisit(methodName string, visiting map[string]bool) bool {
+	if !p.helperSet[methodName] || visiting[methodName] {
+		return false
+	}
+
+	info, ok := p.methods[methodName]
+	if !ok {
+		return false
+	}
+
+	visiting[methodName] = true
+	defer delete(visiting, methodName)
+
+	for _, step := range info.Steps {
+		switch step.Kind {
+		case stepMockCall:
+			if sig, hasSig := step.Binding.Methods[step.CalledMethod]; hasSig && hasErrorResult(sig.Results) {
+				return true
+			}
+		case stepHelperCall:
+			if p.helperSet[step.TargetMethod] && !p.wouldCycle(methodName, step.TargetMethod) && p.hasHelperOptsVisit(step.TargetMethod, visiting) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func (p *Plan) buildHelperOpts(methodName string) []helperOptField {
+	info, ok := p.methods[methodName]
+	if !ok {
+		return nil
+	}
+
+	var fields []helperOptField
+	counts := map[string]int{}
+
+	for i, step := range info.Steps {
+		switch step.Kind {
+		case stepMockCall:
+			if sig, hasSig := step.Binding.Methods[step.CalledMethod]; hasSig && hasErrorResult(sig.Results) {
+				fields = append(fields, helperOptField{
+					StepIndex: i,
+					FieldName: uniqueFieldName("err"+upperFirst(step.CalledMethod), counts),
+				})
+			}
+		case stepHelperCall:
+			if p.helperSet[step.TargetMethod] && !p.wouldCycle(methodName, step.TargetMethod) && p.hasHelperOpts(step.TargetMethod) {
+				fields = append(fields, helperOptField{
+					StepIndex:    i,
+					FieldName:    uniqueFieldName(lowerFirst(step.TargetMethod)+"Opts", counts),
+					IsNestedOpts: true,
+					NestedType:   HelperOptsTypeName(step.TargetMethod),
+				})
+			}
+		}
+	}
+
+	return fields
 }
 
 func analyzeMethod(fn *ast.FuncDecl, structFields map[string]bool, bindings map[string]models.MockBinding) *methodAnalysis {
@@ -289,7 +401,7 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 	if p.helperSet[methodIdent] {
 		expStmts = []jen.Code{p.helperCallStmt(methodIdent)}
 	} else {
-		expStmts = p.emitMethodSteps(methodIdent, targetFile)
+		expStmts = p.emitMethodSteps(methodIdent, targetFile, false)
 	}
 
 	if len(out) > 0 && len(expStmts) > 0 {
@@ -314,34 +426,62 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 	return out
 }
 
-func (p *Plan) helperCallStmt(targetMethod string) jen.Code {
+func (p *Plan) helperCallStmt(targetMethod string, extraArgs ...jen.Code) jen.Code {
 	var args []jen.Code
 	if p.NeedsDB(targetMethod) {
 		args = append(args, jen.Id("db"))
 	}
 
+	args = append(args, extraArgs...)
 	return jen.Id("r").Dot(HelperFuncName(targetMethod)).Params(args...)
 }
 
-func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File) []jen.Code {
+func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpts bool) []jen.Code {
 	info, ok := p.methods[methodIdent]
 	if !ok {
 		return nil
 	}
 
 	var stmts []jen.Code
+	stepFieldByIdx := map[int]helperOptField{}
+	if withOpts {
+		for _, field := range p.helperOpts[methodIdent] {
+			stepFieldByIdx[field.StepIndex] = field
+		}
+
+		stmts = append(stmts,
+			jen.Var().Id("opt").Id(HelperOptsTypeName(methodIdent)),
+			jen.If(jen.Len(jen.Id("opts")).Op(">").Lit(0)).Block(
+				jen.Id("opt").Op("=").Id("opts").Index(jen.Lit(0)),
+			).Line(),
+		)
+	}
+
 	usedMockPkg := false
 
-	for _, step := range info.Steps {
+	for i, step := range info.Steps {
 		switch step.Kind {
 		case stepMockCall:
 			usedMockPkg = true
-			expStmt, _ := buildMockExpectation(step.Binding, step.CalledMethod, step.ArgCount, methodIdent, p.bundle.ModelVars, targetFile)
+			optField, hasErr := stepFieldByIdx[i]
+			expStmt, _ := buildMockExpectation(step.Binding, step.CalledMethod, step.ArgCount, methodIdent, p.bundle.ModelVars, targetFile, optField.FieldName)
 			stmts = append(stmts, expStmt)
+			if hasErr {
+				stmts = append(stmts, jen.If(jen.Id("opt").Dot(optField.FieldName).Op("!=").Nil()).Block(
+					jen.Return(jen.True()),
+				).Line())
+			}
 		case stepHelperCall:
 			if p.helperSet[step.TargetMethod] {
 				if p.wouldCycle(methodIdent, step.TargetMethod) {
 					stmts = append(stmts, jen.Comment(fmt.Sprintf("TODO: cyclic call %s.%s(...)", step.RecvName, step.TargetMethod)))
+					continue
+				}
+
+				if optField, hasNested := stepFieldByIdx[i]; hasNested {
+					stmts = append(stmts, jen.If(p.helperCallStmt(step.TargetMethod, jen.Id("opt").Dot(optField.FieldName))).Block(
+						jen.Return(jen.True()),
+					).Line())
 					continue
 				}
 
@@ -358,6 +498,10 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File) []jen.C
 		}
 	}
 
+	if withOpts {
+		stmts = append(stmts, jen.Return(jen.False()))
+	}
+
 	if usedMockPkg {
 		targetFile.ImportName(mockPkg, "mock")
 	}
@@ -365,7 +509,8 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File) []jen.C
 	return stmts
 }
 
-// AppendHelperFuncs emits reusable mock<Method>([db *gorm.DB]) helper methods into each helper's origin test file.
+// AppendHelperFuncs emits reusable mock<Method>([db *gorm.DB, ][opts ...mock<Method>Opts]) helper methods
+// (plus their optional error-injection structs when applicable) into each helper's origin test file.
 func (p *Plan) AppendHelperFuncs(
 	methodFileOrder *[]string,
 	methodTestFiles map[string]*jen.File,
@@ -394,15 +539,42 @@ func (p *Plan) AppendHelperFuncs(
 		}
 
 		helperName := HelperFuncName(methodName)
-		bodyStmts := p.emitMethodSteps(methodName, tf)
-		methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
+		optFields := p.helperOpts[methodName]
+		withOpts := len(optFields) > 0
+
+		if withOpts {
+			optsType := HelperOptsTypeName(methodName)
+			structFields := make([]jen.Code, 0, len(optFields))
+			for _, field := range optFields {
+				if field.IsNestedOpts {
+					structFields = append(structFields, jen.Id(field.FieldName).Id(field.NestedType))
+					continue
+				}
+
+				structFields = append(structFields, jen.Id(field.FieldName).Error())
+			}
+
+			methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
+				Commentf("%s configures error injection for %s.", optsType, helperName).
+				Line().
+				Type().Id(optsType).Struct(structFields...).
+				Line())
+
+			params = append(params, jen.Id("opts").Op("...").Id(optsType))
+		}
+
+		bodyStmts := p.emitMethodSteps(methodName, tf, withOpts)
+		fnStmt := jen.
 			Commentf("%s configures mock expectations for %s.", helperName, methodName).
 			Line().
 			Func().
 			Params(jen.Id("r").Op("*").Id(p.bundle.StructName)).
 			Id(helperName).
-			Params(params...).
-			Block(bodyStmts...).
-			Line())
+			Params(params...)
+		if withOpts {
+			fnStmt = fnStmt.Bool()
+		}
+
+		methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], fnStmt.Block(bodyStmts...).Line())
 	}
 }
