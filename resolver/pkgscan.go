@@ -34,6 +34,7 @@ func NewPackageLoader(currentDir, mainPkg string) *PackageLoader {
 	if err != nil {
 		rootAbs = filepath.Clean(currentDir)
 	}
+
 	return &PackageLoader{
 		rootAbs: rootAbs,
 		mainPkg: mainPkg,
@@ -46,6 +47,7 @@ func (l *PackageLoader) Load(importPath string) *PackageInfo {
 	if importPath == "" {
 		return nil
 	}
+
 	if cached, ok := l.cache[importPath]; ok {
 		return cached
 	}
@@ -66,10 +68,12 @@ func (l *PackageLoader) localDir(importPath string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
 		return "", false
 	}
+
 	return dir, true
 }
 
@@ -91,6 +95,7 @@ func parsePackageDir(dir, importPath string) *PackageInfo {
 		if info.Name == "" && fileNode.Name != nil {
 			info.Name = fileNode.Name.Name
 		}
+
 		fileImports := parser.ExtractImportsFromAST(fileNode)
 		collectFileDecls(fileNode, fileImports, info)
 	}
@@ -105,6 +110,7 @@ func collectFileDecls(fileNode *ast.File, fileImports map[string]string, info *P
 			if d.Tok != token.TYPE {
 				continue
 			}
+
 			for _, spec := range d.Specs {
 				if ts, ok := spec.(*ast.TypeSpec); ok {
 					info.Types[ts.Name.Name] = ts

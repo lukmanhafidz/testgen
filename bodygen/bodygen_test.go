@@ -42,12 +42,14 @@ func parseSnippetFunc(t *testing.T, src, funcName string) (*ast.FuncDecl, *ast.S
 				if !ok {
 					continue
 				}
+
 				if s, ok := ts.Type.(*ast.StructType); ok {
 					st = s
 				}
 			}
 		}
 	}
+
 	require.NotNil(t, fn)
 	require.NotNil(t, st)
 	return fn, st, parser.ExtractImportsFromAST(file)
@@ -336,14 +338,18 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	for _, fn := range funcsByOut["payment_test.go"] {
 		testFiles["payment_test.go"].Add(fn)
 	}
+
+	testFiles["payment_test.go"].Comment("initData initializes mock model variables with default values.")
 	testFiles["payment_test.go"].Func().Id("initData").Params().Block().Line()
 	var helperBuf bytes.Buffer
 	require.NoError(t, testFiles["payment_test.go"].Render(&helperBuf))
 	helperOut := helperBuf.String()
+	assert.Contains(t, helperOut, "// mockTransactionSuccessAndSetPaymentToMars configures mock expectations for TransactionSuccessAndSetPaymentToMars.")
 	assert.Contains(t, helperOut, "func (r *usecaseTestRepo) mockTransactionSuccessAndSetPaymentToMars() {")
 	assert.Contains(t, helperOut, `mockHostMarsInterface.On("SetDfStatus", mock.Anything).Return(nil).Once()`)
-	assert.Contains(t, helperOut, "}\n\nfunc initData()")
+	assert.Contains(t, helperOut, "}\n\n// initData initializes mock model variables with default values.")
 	assert.NotContains(t, helperOut, "}\nfunc ")
+	assert.NotContains(t, helperOut, "}\n//")
 }
 
 func TestPlan_HelperNeedsDB(t *testing.T) {

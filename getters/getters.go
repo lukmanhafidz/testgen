@@ -25,6 +25,7 @@ func GetStructType(node *ast.File) (*ast.StructType, string) {
 	if st, ok := typeSpec.Type.(*ast.StructType); ok {
 		structType = st
 	}
+
 	return structType, typeSpec.Name.Name
 }
 
@@ -39,6 +40,7 @@ func GetInterfaceType(node *ast.File) (*ast.InterfaceType, string) {
 	if it, ok := typeSpec.Type.(*ast.InterfaceType); ok {
 		ifaceType = it
 	}
+
 	return ifaceType, typeSpec.Name.Name
 }
 
@@ -46,6 +48,7 @@ func readFieldListTypes(fields *ast.FieldList, result map[string]string) {
 	if fields == nil {
 		return
 	}
+
 	for _, field := range fields.List {
 		helper.ReadExprType(field.Type, result)
 	}
@@ -57,10 +60,12 @@ func GetInterfaceMethodModels(method *ast.Field) map[string]string {
 	if method == nil {
 		return result
 	}
+
 	fnType, ok := method.Type.(*ast.FuncType)
 	if !ok {
 		return result
 	}
+
 	readFieldListTypes(fnType.Params, result)
 	readFieldListTypes(fnType.Results, result)
 	return result
@@ -120,13 +125,16 @@ func FindConstructorFunc(funcs []*ast.FuncDecl, exportedOnly, fallbackByPrefix b
 		if fn == nil || fn.Recv != nil || fn.Type == nil || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 {
 			continue
 		}
+
 		if exportedOnly && !token.IsExported(fn.Name.Name) {
 			continue
 		}
+
 		expr := fn.Type.Results.List[0].Type
 		if star, ok := expr.(*ast.StarExpr); ok {
 			expr = star.X
 		}
+
 		if ident, ok := expr.(*ast.Ident); ok && targets[ident.Name] {
 			candidates = append(candidates, fn)
 		}
@@ -139,6 +147,7 @@ func FindConstructorFunc(funcs []*ast.FuncDecl, exportedOnly, fallbackByPrefix b
 			if pi != pj {
 				return pi < pj
 			}
+
 			return candidates[i].Name.Name < candidates[j].Name.Name
 		})
 		return candidates[0]
@@ -152,6 +161,7 @@ func FindConstructorFunc(funcs []*ast.FuncDecl, exportedOnly, fallbackByPrefix b
 		if fn == nil || fn.Recv != nil {
 			continue
 		}
+
 		if ctorPrefixPriority(fn.Name.Name) == 0 {
 			return fn
 		}
@@ -164,5 +174,6 @@ func ctorPrefixPriority(name string) int {
 	if strings.HasPrefix(name, "New") || strings.HasPrefix(name, "Initialize") || strings.HasPrefix(name, "Init") {
 		return 0
 	}
+
 	return 1
 }

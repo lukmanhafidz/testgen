@@ -59,12 +59,14 @@ func BuildRepoMetadata(
 			em.repo.UsecaseParams = append(em.repo.UsecaseParams, jen.Id(node.VarName))
 			continue
 		}
+
 		if !seenField[node] {
 			seenField[node] = true
 			fieldType := em.emitFieldType(node)
 			em.repo.StructFields = append(em.repo.StructFields, jen.Id(node.VarName).Add(fieldType))
 			em.repo.FuncReturn[jen.Id(node.VarName)] = jen.Id(node.VarName)
 		}
+
 		em.repo.UsecaseParams = append(em.repo.UsecaseParams, jen.Id(bundle.StructName+"Test").Dot(node.VarName))
 	}
 
@@ -77,6 +79,7 @@ func (em *depEmitter) buildMockBindings(top []*DepNode) {
 		if node == nil || node.IsGormDB {
 			continue
 		}
+
 		switch node.Kind {
 		case KindMock:
 			em.repo.MockBindings[node.VarName] = models.MockBinding{
@@ -94,12 +97,14 @@ func (em *depEmitter) bindAggregateChildren(node *DepNode) {
 	if node.PkgInfo == nil {
 		return
 	}
+
 	childMocks := map[string]*DepNode{}
 	for _, child := range node.Children {
 		if child != nil && child.Kind == KindMock {
 			childMocks[child.TypeKey] = child
 		}
 	}
+
 	if len(childMocks) == 0 {
 		return
 	}
@@ -108,6 +113,7 @@ func (em *depEmitter) bindAggregateChildren(node *DepNode) {
 	if !ok {
 		return
 	}
+
 	tsImports := node.PkgInfo.TypeImports[node.TypeName]
 
 	switch t := ts.Type.(type) {
@@ -115,14 +121,17 @@ func (em *depEmitter) bindAggregateChildren(node *DepNode) {
 		if t.Methods == nil {
 			return
 		}
+
 		for _, m := range t.Methods.List {
 			if len(m.Names) == 0 {
 				continue
 			}
+
 			fnType, ok := m.Type.(*ast.FuncType)
 			if !ok || countFieldList(fnType.Params) != 0 || countFieldList(fnType.Results) != 1 {
 				continue
 			}
+
 			retKey, _, _, _, _, _ := em.resolver.describeType(fnType.Results.List[0].Type, tsImports, node.PkgInfo.ImportPath)
 			if child, found := childMocks[retKey]; found {
 				em.repo.MockBindings[node.VarName+"."+m.Names[0].Name] = models.MockBinding{
@@ -136,12 +145,14 @@ func (em *depEmitter) bindAggregateChildren(node *DepNode) {
 		if t.Fields == nil {
 			return
 		}
+
 		for _, f := range t.Fields.List {
 			fieldKey, _, _, _, _, _ := em.resolver.describeType(f.Type, tsImports, node.PkgInfo.ImportPath)
 			child, found := childMocks[fieldKey]
 			if !found {
 				continue
 			}
+
 			for _, ident := range f.Names {
 				if ident.IsExported() {
 					em.repo.MockBindings[node.VarName+"."+ident.Name] = models.MockBinding{
@@ -159,6 +170,7 @@ func (em *depEmitter) emitNode(node *DepNode) {
 	if node == nil || em.emitted[node] {
 		return
 	}
+
 	em.emitted[node] = true
 
 	for _, child := range node.Children {
@@ -190,6 +202,7 @@ func (em *depEmitter) emitFieldType(node *DepNode) jen.Code {
 		em.registerMockImport(node.Mock)
 		return jen.Op("*").Qual(node.Mock.ImportPath, node.Mock.TypeName)
 	}
+
 	return em.nodeTypeCode(node)
 }
 
@@ -260,8 +273,10 @@ func (em *depEmitter) nodeTypeCode(node *DepNode) jen.Code {
 		if node.IsPtr {
 			return jen.Op("*").Add(base)
 		}
+
 		return base
 	}
+
 	return em.exprFallbackCode(node.RawExpr)
 }
 
@@ -286,6 +301,7 @@ func (em *depEmitter) registerMockImport(entry MockEntry) {
 	if _, ok := em.aliasByPath[entry.ImportPath]; ok {
 		return
 	}
+
 	desired := mockPackageAlias(entry, em.cfg.MainPkg)
 	em.reserveImportAlias(entry.ImportPath, desired, true)
 }
@@ -294,9 +310,11 @@ func (em *depEmitter) registerNonMockImport(impPath, sourceAlias string) {
 	if impPath == "" {
 		return
 	}
+
 	if _, ok := em.aliasByPath[impPath]; ok {
 		return
 	}
+
 	if sourceAlias != "" {
 		em.reserveImportAlias(impPath, sourceAlias, true)
 		return
@@ -310,6 +328,7 @@ func (em *depEmitter) reserveImportAlias(impPath, desired string, forceAlias boo
 	if desired == "" {
 		desired = path.Base(impPath)
 	}
+
 	alias := desired
 	isLocalAlias := forceAlias
 	if em.usedAliases[alias] {
@@ -322,6 +341,7 @@ func (em *depEmitter) reserveImportAlias(impPath, desired string, forceAlias boo
 			}
 		}
 	}
+
 	em.aliasByPath[impPath] = alias
 	em.usedAliases[alias] = true
 
@@ -338,5 +358,6 @@ func (em *depEmitter) pkgNameForImport(impPath string) string {
 			return name
 		}
 	}
+
 	return path.Base(impPath)
 }

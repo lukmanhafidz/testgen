@@ -14,9 +14,11 @@ func BuildInitFuncName(consName string) string {
 	if consName == "" {
 		return "initData"
 	}
+
 	if strings.Contains(strings.ToLower(consName), "init") {
 		return strings.ToLower(consName[:1]) + consName[1:] + "Data"
 	}
+
 	return fmt.Sprintf("init%sData", consName)
 }
 
@@ -36,6 +38,7 @@ func BuildMethodTestFiles(
 		if len(methodList.Names) == 0 {
 			continue
 		}
+
 		methodIdent := methodList.Names[0].Name
 		methodName := "Test" + methodIdent
 
@@ -43,6 +46,7 @@ func BuildMethodTestFiles(
 		if targetSrc == "" {
 			targetSrc = defaultMethodFile
 		}
+
 		outTestName := helper.OutputTestFileName(targetSrc, cfg.UsecasePkg)
 		if _, exists := methodTestFiles[outTestName]; !exists {
 			methodTestFiles[outTestName] = jen.NewFile("tests")
@@ -57,6 +61,8 @@ func BuildMethodTestFiles(
 		}
 
 		methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
+			Commentf("%s tests %s.%s.", methodName, bundle.InterfaceName, methodIdent).
+			Line().
 			Func().
 			Params(jen.Id("r").Op("*").Id(bundle.StructName)).
 			Id(methodName).

@@ -73,6 +73,7 @@ func ExtractFuncsFromAST(node *ast.File) []*ast.FuncDecl {
 		if !ok {
 			return true
 		}
+
 		result = append(result, funcSpec)
 		return true
 	})
@@ -92,6 +93,7 @@ func ExtractImportsFromAST(node *ast.File) map[string]string {
 					if err != nil {
 						importPath = strings.Trim(importSpec.Path.Value, `"`)
 					}
+
 					result[importPath] = ""
 					if importSpec.Name != nil {
 						result[importPath] = importSpec.Name.Name
@@ -99,6 +101,7 @@ func ExtractImportsFromAST(node *ast.File) map[string]string {
 				}
 			}
 		}
+
 		return true
 	})
 
@@ -115,6 +118,7 @@ func ExtractPackageFromAST(node *ast.File) string {
 	if node != nil && node.Name != nil {
 		return node.Name.Name
 	}
+
 	return ""
 }
 
@@ -127,9 +131,11 @@ func ParseDirPackageName(dirPath string) string {
 	if err != nil {
 		return ""
 	}
+
 	for pkgName := range pkgs {
 		return pkgName
 	}
+
 	return ""
 }
 
@@ -140,6 +146,7 @@ func ParseModuleName(CurrentDir string) string {
 	if err != nil {
 		return filepath.Base(CurrentDir)
 	}
+
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
@@ -171,9 +178,11 @@ func ResolvePkgImport(pkgName string, imports map[string]string, MainPkg, Curren
 		if importAlias != "" {
 			continue
 		}
+
 		if path.Base(importPath) == pkgName && !importAliasMap[pkgName] {
 			return importPath, ""
 		}
+
 		if dir, ok := helper.LocalDirForImport(CurrentDir, MainPkg, importPath); ok {
 			if ParseDirPackageName(dir) == pkgName {
 				return importPath, ""
@@ -199,6 +208,7 @@ func ResolveModelImports(
 				matchedPath, matchedAlias = ResolvePkgImport(mv.PkgName, srcImports, MainPkg, CurrentDir)
 			}
 		}
+
 		if matchedPath == "" {
 			matchedPath, matchedAlias = ResolvePkgImport(mv.PkgName, MergedImports, MainPkg, CurrentDir)
 		}
@@ -207,6 +217,7 @@ func ResolveModelImports(
 			if helper.IsExcludedLibrary(matchedPath) {
 				continue
 			}
+
 			mv.ImportPath = matchedPath
 			mv.ImportAlias = matchedAlias
 			for _, f := range files {
@@ -216,6 +227,7 @@ func ResolveModelImports(
 					f.ImportName(matchedPath, mv.PkgName)
 				}
 			}
+
 			resolved = append(resolved, mv)
 			continue
 		}
@@ -228,6 +240,7 @@ func ResolveModelImports(
 		mv.ImportPath = ""
 		resolved = append(resolved, mv)
 	}
+
 	return resolved
 }
 
@@ -237,6 +250,7 @@ func ResolveConfigImports(cfg *models.GenConfig, mergedImports map[string]string
 	for impPath := range mergedImports {
 		paths = append(paths, impPath)
 	}
+
 	sort.Strings(paths)
 
 	var matchedHelperPath, matchedHelperAlias string
@@ -267,6 +281,7 @@ func ResolveConfigImports(cfg *models.GenConfig, mergedImports map[string]string
 		cfg.HelperPath = matchedHelperPath
 		cfg.HelperAlias = matchedHelperAlias
 	}
+
 	if matchedConstPath != "" {
 		cfg.ConstantsPath = matchedConstPath
 		cfg.ConstantsAlias = matchedConstAlias

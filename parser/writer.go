@@ -16,11 +16,20 @@ func WriteUsecaseTestFile(
 	resultsFunc []jen.Code,
 	usecaseFile *jen.File,
 ) error {
-	varDefs := make([]jen.Code, 0, len(repo.GlobalMockVars)+len(bundle.ModelVars))
-	varDefs = append(varDefs, repo.GlobalMockVars...)
+	var varDefs []jen.Code
+	if len(repo.GlobalMockVars) > 0 {
+		varDefs = append(varDefs, jen.Comment("Mocks"))
+		varDefs = append(varDefs, repo.GlobalMockVars...)
+	}
+
 	if len(bundle.ModelVars) > 0 {
+		if len(varDefs) > 0 {
+			varDefs = append(varDefs, jen.Line())
+		}
+
 		varDefs = append(varDefs, helper.GenerateMockVars(bundle.ModelVars)...)
 	}
+
 	if len(varDefs) > 0 {
 		usecaseFile.Var().Defs(varDefs...)
 	}
@@ -34,6 +43,7 @@ func WriteUsecaseTestFile(
 		ctorArgs = append(ctorArgs, jen.Id("t"))
 	}
 
+	usecaseFile.Commentf("%s initializes mocked dependencies and returns a %s.", bundle.ConstructName, bundle.StructName)
 	usecaseFile.Func().
 		Id(bundle.ConstructName).
 		Params(ctorParams...).
@@ -53,23 +63,28 @@ func WriteUsecaseTestFile(
 			} else {
 				usecaseFile.ImportName(cfg.ConstantsPath, path.Base(cfg.ConstantsPath))
 			}
+
 			testBody = append(testBody,
 				jen.Qual(cfg.ConstantsPath, "MODE").Op("=").Qual(cfg.ConstantsPath, "MODE_UNIT_TEST"),
 			)
 		}
+
 		usecaseFile.ImportName(cfg.TestHelperPath, "testhelper")
 		testBody = append(testBody,
 			jen.List(jen.Id(repo.DbVarName), jen.Id("_")).Op(":=").Qual(cfg.TestHelperPath, "MockDBConn").Params(jen.Nil(), jen.False(), jen.False()),
 		)
 	}
+
 	testBody = append(testBody,
 		jen.Id(bundle.StructName+"Test").Op(":=").Id(bundle.ConstructName).Params(ctorArgs...),
 		jen.Id(bundle.StructName).Op(":=").Qual(cfg.UsecaseImportPath, bundle.FuncConsDecl.Name.Name).Params(repo.UsecaseParams...).Line(),
 		jen.Add(resultsFunc...),
 	)
 
+	testFuncName := buildTestFuncName(bundle.FuncConsDecl.Name.Name)
+	usecaseFile.Commentf("%s runs unit tests for %s.", testFuncName, bundle.InterfaceName)
 	usecaseFile.Func().
-		Id(buildTestFuncName(bundle.FuncConsDecl.Name.Name)).
+		Id(testFuncName).
 		Params(jen.Id("t").Op("*").Qual("testing", "T")).
 		Block(testBody...).
 		Line()

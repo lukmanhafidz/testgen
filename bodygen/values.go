@@ -24,6 +24,7 @@ func hasReadPrefix(methodName string) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -33,6 +34,7 @@ func mockReceiverExpr(varExpr string) *jen.Statement {
 	for _, part := range parts[1:] {
 		stmt = stmt.Dot(part)
 	}
+
 	return stmt
 }
 
@@ -59,6 +61,7 @@ func findMatchingModelVar(ref models.MockTypeRef, methodIdent string, modelVars 
 			typeMatches = append(typeMatches, mv)
 		}
 	}
+
 	if len(typeMatches) == 1 {
 		return typeMatches[0], true
 	}
@@ -70,9 +73,11 @@ func modelVarMatchesRef(mv models.ModelVar, ref models.MockTypeRef) bool {
 	if mv.TypeName != ref.TypeName {
 		return false
 	}
+
 	if mv.ImportPath != "" && ref.ImportPath != "" {
 		return mv.ImportPath == ref.ImportPath
 	}
+
 	return mv.PkgName == ref.PkgName
 }
 
@@ -80,6 +85,7 @@ func registerRefImport(ref models.MockTypeRef, targetFile *jen.File) {
 	if targetFile == nil || ref.ImportPath == "" {
 		return
 	}
+
 	if ref.ImportAlias != "" {
 		targetFile.ImportAlias(ref.ImportPath, ref.ImportAlias)
 	} else if ref.PkgName != "" {
@@ -92,12 +98,15 @@ func baseTypeCodeForRef(ref models.MockTypeRef, targetFile *jen.File) *jen.State
 		registerRefImport(ref, targetFile)
 		return jen.Qual(ref.ImportPath, ref.TypeName)
 	}
+
 	if ref.PkgName != "" && ref.TypeName != "" {
 		return jen.Id(ref.PkgName).Dot(ref.TypeName)
 	}
+
 	if ref.BuiltinName != "" {
 		return jen.Id(ref.BuiltinName)
 	}
+
 	return jen.Any()
 }
 
@@ -106,12 +115,15 @@ func typeCodeForRef(ref models.MockTypeRef, targetFile *jen.File) jen.Code {
 	if ref.IsSlice && ref.IsPtr {
 		return jen.Op("*").Index().Add(base)
 	}
+
 	if ref.IsSlice {
 		return jen.Index().Add(base)
 	}
+
 	if ref.IsPtr {
 		return jen.Op("*").Add(base)
 	}
+
 	return base
 }
 
@@ -119,15 +131,19 @@ func valueExprForTypeRef(ref models.MockTypeRef, methodIdent string, modelVars [
 	if ref.IsError {
 		return jen.Nil()
 	}
+
 	if ref.IsContext {
 		return jen.Id("ctx")
 	}
+
 	if ref.BuiltinName != "" {
 		if ref.IsPtr || ref.IsSlice {
 			return jen.Nil()
 		}
+
 		return builtinZeroExpr(ref.BuiltinName)
 	}
+
 	if ref.TypeName == "" {
 		return jen.Nil()
 	}
@@ -140,21 +156,26 @@ func valueExprForTypeRef(ref models.MockTypeRef, methodIdent string, modelVars [
 				targetFile.ImportName(mv.ImportPath, mv.PkgName)
 			}
 		}
+
 		if ref.IsSlice && ref.IsPtr {
 			return jen.Op("&").Index().Add(baseTypeCodeForRef(ref, targetFile)).Values(jen.Id(mv.VarName))
 		}
+
 		if ref.IsSlice {
 			return jen.Index().Add(baseTypeCodeForRef(ref, targetFile)).Values(jen.Id(mv.VarName))
 		}
+
 		if ref.IsPtr {
 			return jen.Op("&").Id(mv.VarName)
 		}
+
 		return jen.Id(mv.VarName)
 	}
 
 	if ref.IsPtr || ref.IsSlice {
 		return jen.Nil()
 	}
+
 	return baseTypeCodeForRef(ref, targetFile).Op("{}")
 }
 

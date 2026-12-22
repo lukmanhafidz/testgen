@@ -38,6 +38,7 @@ func (m *multiStringFlag) Set(value string) error {
 			*m = append(*m, trimmed)
 		}
 	}
+
 	return nil
 }
 
@@ -187,6 +188,7 @@ func sortedModelKeys(models map[string]string) []string {
 	for k := range models {
 		keys = append(keys, k)
 	}
+
 	sort.Strings(keys)
 	return keys
 }
@@ -196,6 +198,7 @@ func LocalDirForImport(rootDir, mainPkg, importPath string) (string, bool) {
 	if mainPkg == "" || !strings.HasPrefix(importPath, mainPkg+"/") {
 		return "", false
 	}
+
 	rel := strings.TrimPrefix(importPath, mainPkg+"/")
 	return filepath.Join(rootDir, filepath.FromSlash(rel)), true
 }
@@ -205,6 +208,7 @@ func extractTitleWords(name string, suffixes []string, trimDigits bool, maxWords
 	if trimDigits {
 		trimmed = strings.TrimRight(trimmed, "0123456789")
 	}
+
 	for _, suffix := range suffixes {
 		if strings.HasSuffix(trimmed, suffix) {
 			trimmed = strings.TrimSuffix(trimmed, suffix)
@@ -216,6 +220,7 @@ func extractTitleWords(name string, suffixes []string, trimDigits bool, maxWords
 	if len(words) == 0 {
 		return nil
 	}
+
 	if maxWords > 0 && len(words) > maxWords {
 		words = words[:maxWords]
 	}
@@ -225,6 +230,7 @@ func extractTitleWords(name string, suffixes []string, trimDigits bool, maxWords
 		runes[0] = unicode.ToUpper(runes[0])
 		words[i] = string(runes)
 	}
+
 	return words
 }
 
@@ -234,6 +240,7 @@ func FormatSuccessTestName(methodName string) string {
 	if len(words) == 0 {
 		return "Success"
 	}
+
 	return "Success " + strings.Join(words, " ")
 }
 
@@ -255,8 +262,10 @@ func SplitIdentifierWords(s string) []string {
 				words = append(words, string(cur))
 				cur = nil
 			}
+
 			continue
 		}
+
 		if len(cur) > 0 && unicode.IsUpper(r) {
 			prev := cur[len(cur)-1]
 			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
@@ -265,11 +274,14 @@ func SplitIdentifierWords(s string) []string {
 				cur = nil
 			}
 		}
+
 		cur = append(cur, r)
 	}
+
 	if len(cur) > 0 {
 		words = append(words, string(cur))
 	}
+
 	return words
 }
 
@@ -278,6 +290,7 @@ func BuildMockVarName(typeName, usecaseSuffix string) string {
 	if usecaseSuffix == "" || strings.Contains(strings.ToLower(typeName), strings.ToLower(usecaseSuffix)) {
 		return "mock" + typeName
 	}
+
 	return "mock" + typeName + usecaseSuffix
 }
 
@@ -294,12 +307,14 @@ func AppendModelVars(
 		if len(part) < 2 {
 			continue
 		}
+
 		pkgName := part[0]
 		typeName := part[1]
 		varName := BuildMockVarName(typeName, suffix)
 		if seen[varName] {
 			continue
 		}
+
 		seen[varName] = true
 		existing = append(existing, models.ModelVar{
 			VarName:    varName,
@@ -310,6 +325,7 @@ func AppendModelVars(
 			MethodName: methodName,
 		})
 	}
+
 	return existing
 }
 
@@ -320,6 +336,7 @@ func sortModelVars(modelVars []models.ModelVar) []models.ModelVar {
 		if sorted[i].ModelKey != sorted[j].ModelKey {
 			return sorted[i].ModelKey < sorted[j].ModelKey
 		}
+
 		return sorted[i].VarName < sorted[j].VarName
 	})
 	return sorted
@@ -329,20 +346,11 @@ func modelTypeExpr(mv models.ModelVar) jen.Code {
 	if mv.ImportPath != "" {
 		return jen.Qual(mv.ImportPath, mv.TypeName)
 	}
+
 	return jen.Id(mv.PkgName).Dot(mv.TypeName)
 }
 
-func GenerateMockVars(modelVars []models.ModelVar) []jen.Code {
-	var codes []jen.Code
-
-	for _, mv := range sortModelVars(modelVars) {
-		codes = append(codes, jen.Id(mv.VarName).Add(modelTypeExpr(mv)))
-	}
-
-	return codes
-}
-
-func GenerateInit(modelVars []models.ModelVar) []jen.Code {
+func renderGroupedModelVars(modelVars []models.ModelVar, render func(mv models.ModelVar) jen.Code) []jen.Code {
 	var body []jen.Code
 	var methodOrder []string
 	grouped := map[string][]models.ModelVar{}
@@ -351,6 +359,7 @@ func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 		if _, exists := grouped[mv.MethodName]; !exists {
 			methodOrder = append(methodOrder, mv.MethodName)
 		}
+
 		grouped[mv.MethodName] = append(grouped[mv.MethodName], mv)
 	}
 
@@ -358,17 +367,29 @@ func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 		if idx > 0 {
 			body = append(body, jen.Line())
 		}
+
 		if methodName != "" {
 			body = append(body, jen.Comment(methodName))
 		}
+
 		for _, mv := range sortModelVars(grouped[methodName]) {
-			body = append(body,
-				jen.Id(mv.VarName).Op("=").Add(modelTypeExpr(mv)).Op("{}"),
-			)
+			body = append(body, render(mv))
 		}
 	}
 
 	return body
+}
+
+func GenerateMockVars(modelVars []models.ModelVar) []jen.Code {
+	return renderGroupedModelVars(modelVars, func(mv models.ModelVar) jen.Code {
+		return jen.Id(mv.VarName).Add(modelTypeExpr(mv))
+	})
+}
+
+func GenerateInit(modelVars []models.ModelVar) []jen.Code {
+	return renderGroupedModelVars(modelVars, func(mv models.ModelVar) jen.Code {
+		return jen.Id(mv.VarName).Op("=").Add(modelTypeExpr(mv)).Op("{}")
+	})
 }
 
 // ListNonTestGoFiles returns sorted paths of non-test .go files directly inside dir.
@@ -377,17 +398,21 @@ func ListNonTestGoFiles(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	var paths []string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
+
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
+
 		paths = append(paths, filepath.Join(dir, name))
 	}
+
 	sort.Strings(paths)
 	return paths, nil
 }
@@ -413,15 +438,18 @@ func GetFilePaths() []string {
 		for _, name := range filenames {
 			paths = append(paths, filepath.Join(Package, name))
 		}
+
 		FileNames = filenames
 	} else {
 		discovered, err := ListNonTestGoFiles(Package)
 		if err != nil {
 			log.Fatalf("error scanning package %s: %v", Package, err)
 		}
+
 		if len(discovered) == 0 {
 			log.Fatalf("no non-test .go files found in package %s", Package)
 		}
+
 		paths = discovered
 		FileNames = make([]string, 0, len(discovered))
 		for _, p := range discovered {
@@ -439,9 +467,11 @@ func NormalizeTestRepoName(raw string) string {
 	if strings.Contains(raw, "Usecase") {
 		return strings.ReplaceAll(raw, "Usecase", "TestRepo")
 	}
+
 	if !strings.Contains(raw, "TestRepo") {
 		return raw + "TestRepo"
 	}
+
 	return raw
 }
 
@@ -451,6 +481,7 @@ func RegisterModelImports(modelVars []models.ModelVar, files ...*jen.File) {
 		if mv.ImportPath == "" {
 			continue
 		}
+
 		for _, f := range files {
 			if mv.ImportAlias != "" {
 				f.ImportAlias(mv.ImportPath, mv.ImportAlias)
@@ -472,13 +503,16 @@ func CollectOutputFiles(
 	for _, outName := range methodFileOrder {
 		files = append(files, methodTestFiles[outName])
 	}
+
 	for _, f := range files {
 		f.ImportName(cfg.UsecaseImportPath, cfg.UsecasePkg)
 	}
+
 	return files
 }
 
 func AppendTestHelpers(usecaseFile *jen.File) {
+	usecaseFile.Comment("RunTest executes a subtest and stops the parent test immediately on failure.")
 	usecaseFile.Func().
 		Id("RunTest").
 		Params(
@@ -491,7 +525,8 @@ func AppendTestHelpers(usecaseFile *jen.File) {
 			jen.If(jen.Op("!").Id("t").Dot("Run").Params(jen.Id("name"), jen.Id("fn"))).Block(
 				jen.Id("t").Dot("FailNow").Params(),
 			),
-		)
+		).
+		Line()
 }
 
 // GenerateTestHelperFile generates tests/helper/helper.go directly with MockDBConn.
@@ -510,6 +545,7 @@ func GenerateTestHelperFile() error {
 	f.ImportName(postgresPkg, "postgres")
 	f.ImportName(gormPkg, "gorm")
 
+	f.Comment("MockDBConn creates a GORM DB backed by sqlmock with optional transaction expectations.")
 	f.Func().
 		Id("MockDBConn").
 		Params(
@@ -550,7 +586,8 @@ func GenerateTestHelperFile() error {
 				jen.Return(jen.Nil(), jen.Nil()),
 			).Line(),
 			jen.Return(jen.Id("gormDb"), jen.Id("mockCfg")),
-		)
+		).
+		Line()
 
 	return f.Save(filepath.Join(dstDir, "helper.go"))
 }
@@ -567,17 +604,21 @@ func WriteMethodTestFiles(
 		for _, fn := range methodFuncsByOut[outName] {
 			tf.Add(fn)
 		}
+
 		if i == 0 {
+			tf.Commentf("%s initializes mock model variables with default values.", InitFuncName)
 			tf.Func().
 				Id(InitFuncName).
 				Params().
 				Block(GenerateInit(modelVars)...).
 				Line()
 		}
+
 		if err := tf.Save(filepath.Join("tests", outName)); err != nil {
 			return fmt.Errorf("error saving %s: %w", outName, err)
 		}
 	}
+
 	return nil
 }
 
@@ -587,6 +628,7 @@ func PickDefaultMethodFile(FilePaths []string) string {
 			return fp
 		}
 	}
+
 	return FilePaths[0]
 }
 
@@ -597,7 +639,9 @@ func OutputTestFileName(sourcePath, UsecasePkg string) string {
 		if pkgPrefix == "" {
 			pkgPrefix = "generated"
 		}
+
 		base = pkgPrefix + "_" + base
 	}
+
 	return base + "_test.go"
 }

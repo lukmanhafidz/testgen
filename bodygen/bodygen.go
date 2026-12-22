@@ -67,6 +67,7 @@ func buildMockExpectation(
 			for _, res := range sig.Results {
 				retArgs = append(retArgs, valueExprForTypeRef(res, methodIdent, modelVars, targetFile))
 			}
+
 			chain = chain.Dot("Return").Params(retArgs...)
 		}
 	}
@@ -84,21 +85,25 @@ func buildUsecaseInvocation(
 	for _, p := range params {
 		callArgs = append(callArgs, valueExprForTypeRef(p, methodIdent, modelVars, targetFile))
 	}
+
 	callExpr := jen.Id("usecase").Dot(methodIdent).Params(callArgs...)
 
 	if len(results) == 0 {
 		return []jen.Code{callExpr}
 	}
+
 	if len(results) == 1 && results[0].IsError {
 		targetFile.ImportName(requirePkg, "require")
 		return []jen.Code{jen.Qual(requirePkg, "NoError").Params(jen.Id("t"), callExpr)}
 	}
+
 	if results[len(results)-1].IsError {
 		targetFile.ImportName(requirePkg, "require")
 		lhs := make([]jen.Code, 0, len(results))
 		for i := 0; i < len(results)-1; i++ {
 			lhs = append(lhs, jen.Id("_"))
 		}
+
 		lhs = append(lhs, jen.Id("err"))
 		return []jen.Code{
 			jen.List(lhs...).Op(":=").Add(callExpr),
@@ -111,11 +116,13 @@ func buildUsecaseInvocation(
 	for i := 1; i < len(results); i++ {
 		lhs = append(lhs, jen.Id("_"))
 	}
+
 	assign := jen.List(lhs...).Op(":=").Add(callExpr)
 	if results[0].IsPtr || results[0].IsSlice || results[0].BuiltinName == "any" {
 		targetFile.ImportName(assertPkg, "assert")
 		return []jen.Code{assign, jen.Qual(assertPkg, "NotNil").Params(jen.Id("t"), jen.Id("res"))}
 	}
+
 	return []jen.Code{assign, jen.Id("_").Op("=").Id("res")}
 }
 
@@ -130,6 +137,7 @@ func matchMockBinding(sel *ast.SelectorExpr, recvName string, bindings map[strin
 			b, ok := bindings[x.Sel.Name]
 			return b, ok
 		}
+
 		if inner, ok := x.X.(*ast.SelectorExpr); ok {
 			if ident, ok := inner.X.(*ast.Ident); ok && ident.Name == recvName {
 				b, ok := bindings[inner.Sel.Name+"."+x.Sel.Name]
@@ -141,15 +149,18 @@ func matchMockBinding(sel *ast.SelectorExpr, recvName string, bindings map[strin
 		if !ok {
 			return models.MockBinding{}, false
 		}
+
 		fieldSel, ok := getterSel.X.(*ast.SelectorExpr)
 		if !ok {
 			return models.MockBinding{}, false
 		}
+
 		if ident, ok := fieldSel.X.(*ast.Ident); ok && ident.Name == recvName {
 			b, ok := bindings[fieldSel.Sel.Name+"."+getterSel.Sel.Name]
 			return b, ok
 		}
 	}
+
 	return models.MockBinding{}, false
 }
 
@@ -159,6 +170,7 @@ func findGormTxParamIndex(params []models.MockTypeRef) int {
 			return i
 		}
 	}
+
 	return -1
 }
 
@@ -166,11 +178,13 @@ func findOutParam(calledMethod string, sig models.MockMethodSig) (int, models.Mo
 	if len(sig.Results) != 1 || !sig.Results[0].IsError || !hasReadPrefix(calledMethod) {
 		return -1, models.MockTypeRef{}, false
 	}
+
 	for i, p := range sig.Params {
 		if p.IsPtr && !(p.ImportPath == gormPkg && p.TypeName == "DB") && p.TypeName != "" {
 			return i, p, true
 		}
 	}
+
 	return -1, models.MockTypeRef{}, false
 }
 
@@ -180,6 +194,7 @@ func hasContextParam(params []models.MockTypeRef) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -188,11 +203,13 @@ func collectStructFieldSet(st *ast.StructType) map[string]bool {
 	if st == nil || st.Fields == nil {
 		return fields
 	}
+
 	for _, f := range st.Fields.List {
 		for _, ident := range f.Names {
 			fields[ident.Name] = true
 		}
 	}
+
 	return fields
 }
 
@@ -213,6 +230,7 @@ func extractMethodSignature(methodIdent string, bundle *models.UsecaseBundle, cf
 				if ft, ok := m.Type.(*ast.FuncType); ok {
 					fnType = ft
 				}
+
 				break
 			}
 		}
@@ -231,6 +249,7 @@ func parseFieldListRefs(fl *ast.FieldList, imports map[string]string, mainPkg, c
 	if fl == nil {
 		return nil
 	}
+
 	var out []models.MockTypeRef
 	for _, f := range fl.List {
 		ref := resolver.ParseTypeRef(f.Type, imports, mainPkg, currentDir)
@@ -238,9 +257,11 @@ func parseFieldListRefs(fl *ast.FieldList, imports map[string]string, mainPkg, c
 		if count == 0 {
 			count = 1
 		}
+
 		for i := 0; i < count; i++ {
 			out = append(out, ref)
 		}
 	}
+
 	return out
 }

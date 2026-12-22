@@ -43,6 +43,7 @@ func main() {
 		bodyPlan = bodygen.Analyze(bundle, cfg, repo)
 		bodyFn = bodyPlan.BuildMethodBody
 	}
+
 	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo, bodyFn)
 	if bodyPlan != nil {
 		bodyPlan.AppendHelperFuncs(&methodFileOrder, methodTestFiles, methodFuncsByOut)
@@ -54,12 +55,15 @@ func main() {
 	if err := os.MkdirAll("tests", 0755); err != nil {
 		log.Fatal(err)
 	}
+
 	if err := helper.GenerateTestHelperFile(); err != nil {
 		log.Fatal(err)
 	}
+
 	if err := parser.WriteUsecaseTestFile(cfg, bundle, repo, resultsFunc, usecaseFile); err != nil {
 		log.Fatalf("error saving main_test.go: %v", err)
 	}
+
 	if err := helper.WriteMethodTestFiles(methodFileOrder, methodTestFiles, methodFuncsByOut, bundle.InitFuncName, bundle.ModelVars); err != nil {
 		log.Fatal(err)
 	}
@@ -116,6 +120,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 		if bundle.StructType == nil {
 			bundle.StructType, bundle.RawStructName = getters.GetStructType(node)
 		}
+
 		if bundle.InterfaceType == nil {
 			bundle.InterfaceType, bundle.InterfaceName = getters.GetInterfaceType(node)
 			if bundle.InterfaceType != nil {
@@ -137,6 +142,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 	if bundle.StructType == nil {
 		log.Fatalf("no struct type found in %v", FilePaths)
 	}
+
 	if bundle.InterfaceType == nil {
 		log.Fatalf("no interface type found in %v", FilePaths)
 	}
@@ -147,6 +153,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 			if len(method.Names) > 0 {
 				methodName = method.Names[0].Name
 			}
+
 			bundle.ModelVars = helper.AppendModelVars(bundle.ModelVars, seenVars, getters.GetInterfaceMethodModels(method), interfaceFile, methodName)
 		}
 	}

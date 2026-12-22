@@ -81,11 +81,13 @@ func (r *depResolver) indexStructFields(bundle *models.UsecaseBundle) {
 	if bundle == nil || bundle.StructType == nil || bundle.StructType.Fields == nil {
 		return
 	}
+
 	for _, field := range bundle.StructType.Fields.List {
 		key, _, _, _, _, _ := r.describeType(field.Type, bundle.MergedImports, r.cfg.UsecaseImportPath)
 		if key == "" {
 			continue
 		}
+
 		for _, ident := range field.Names {
 			r.fieldNamesMap[key] = append(r.fieldNamesMap[key], ident.Name)
 		}
@@ -96,6 +98,7 @@ func (r *depResolver) resolveTopLevel(bundle *models.UsecaseBundle) []*DepNode {
 	if bundle.FuncConsDecl == nil || bundle.FuncConsDecl.Type == nil {
 		return nil
 	}
+
 	params := expandParams(bundle.FuncConsDecl.Type.Params)
 	top := make([]*DepNode, 0, len(params))
 
@@ -104,12 +107,15 @@ func (r *depResolver) resolveTopLevel(bundle *models.UsecaseBundle) []*DepNode {
 		if node == nil {
 			continue
 		}
+
 		node.IsTopLevel = true
 		if node.VarName == "" {
 			node.VarName = r.pickTopLevelName(node, p.name)
 		}
+
 		top = append(top, node)
 	}
+
 	r.assignNestedNames(top)
 	return top
 }
@@ -118,6 +124,7 @@ func (r *depResolver) resolveParam(expr ast.Expr, imports map[string]string, ctx
 	if expr == nil {
 		return nil
 	}
+
 	if _, isEllipsis := expr.(*ast.Ellipsis); isEllipsis {
 		return nil
 	}
@@ -207,6 +214,7 @@ func (r *depResolver) classifyNode(node *DepNode, depth int) {
 				fmt.Fprintf(os.Stderr, "note: no mock found for %s; expanding constructor %s.%s (pass -mocks to mock it)\n",
 					node.TypeKey, pkgInfo.Name, ctor.Name.Name)
 			}
+
 			r.expandAggregate(node, pkgInfo, ctor, depth)
 			return
 		}
@@ -238,10 +246,12 @@ func lookupPackageInterface(pkgInfo *PackageInfo, typeName string) (*ast.Interfa
 	if pkgInfo == nil {
 		return nil, false
 	}
+
 	ts, ok := pkgInfo.Types[typeName]
 	if !ok {
 		return nil, false
 	}
+
 	ifaceType, isIface := ts.Type.(*ast.InterfaceType)
 	return ifaceType, isIface
 }
@@ -250,6 +260,7 @@ func (r *depResolver) isAggregateInterface(pkgInfo *PackageInfo, ifaceType *ast.
 	if pkgInfo == nil || ctor == nil || ctor.Type == nil {
 		return false
 	}
+
 	childImports := pkgInfo.FuncImports[ctor]
 	pureGetters := isPureGetterInterface(ifaceType)
 
@@ -258,17 +269,21 @@ func (r *depResolver) isAggregateInterface(pkgInfo *PackageInfo, ifaceType *ast.
 		if childTypeName == "" {
 			continue
 		}
+
 		if childImpPath == pkgInfo.ImportPath && childTypeName == selfTypeName {
 			continue
 		}
+
 		childMock, hasMock := r.mockIndex.Lookup(childTypeName, childImpPath)
 		if !hasMock {
 			continue
 		}
+
 		if strings.HasPrefix(childImpPath, pkgInfo.ImportPath+"/") || childMock.Tier <= tierManual || pureGetters {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -276,15 +291,18 @@ func isPureGetterInterface(ifaceType *ast.InterfaceType) bool {
 	if ifaceType == nil || ifaceType.Methods == nil || len(ifaceType.Methods.List) == 0 {
 		return false
 	}
+
 	for _, field := range ifaceType.Methods.List {
 		fnType, ok := field.Type.(*ast.FuncType)
 		if !ok {
 			return false
 		}
+
 		if countFieldList(fnType.Params) != 0 || countFieldList(fnType.Results) != 1 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -300,6 +318,7 @@ func (r *depResolver) describeType(expr ast.Expr, imports map[string]string, ctx
 		if !ok {
 			return "", "", "", "", "", isPtr
 		}
+
 		pkgAlias = ident.Name
 		typeName = t.Sel.Name
 		impPath, srcAlias = parser.ResolvePkgImport(pkgAlias, imports, r.cfg.MainPkg, r.cfg.CurrentDir)
@@ -310,6 +329,7 @@ func (r *depResolver) describeType(expr ast.Expr, imports map[string]string, ctx
 		if !token.IsExported(t.Name) {
 			return "", "", "", "", "", isPtr
 		}
+
 		impPath = ctxImportPath
 		typeName = t.Name
 	default:
@@ -320,6 +340,7 @@ func (r *depResolver) describeType(expr ast.Expr, imports map[string]string, ctx
 	if isPtr {
 		prefix = "*"
 	}
+
 	typeKey = prefix + impPath + "." + typeName
 	return typeKey, impPath, pkgAlias, srcAlias, typeName, isPtr
 }
@@ -334,6 +355,7 @@ func (r *depResolver) pickTopLevelName(node *DepNode, paramName string) string {
 	} else {
 		base = lowerCamel(node.TypeName)
 	}
+
 	return r.uniqueVarName(base)
 }
 
@@ -344,6 +366,7 @@ func (r *depResolver) assignNestedNames(top []*DepNode) {
 		if n == nil || visited[n] {
 			return
 		}
+
 		visited[n] = true
 		if n.VarName == "" {
 			base := lowerCamel(n.TypeName)
@@ -352,8 +375,10 @@ func (r *depResolver) assignNestedNames(top []*DepNode) {
 			} else if n.Kind == KindMissingMock {
 				base = "mock" + n.TypeName
 			}
+
 			n.VarName = r.uniqueVarName(base)
 		}
+
 		for _, child := range n.Children {
 			walk(child)
 		}
@@ -367,10 +392,12 @@ func (r *depResolver) uniqueVarName(base string) string {
 	if base == "" {
 		base = "dep"
 	}
+
 	if !r.usedVarNames[base] {
 		r.usedVarNames[base] = true
 		return base
 	}
+
 	for i := 2; ; i++ {
 		cand := fmt.Sprintf("%s%d", base, i)
 		if !r.usedVarNames[cand] {
@@ -384,19 +411,23 @@ func expandParams(fl *ast.FieldList) []paramSpec {
 	if fl == nil {
 		return nil
 	}
+
 	var out []paramSpec
 	for _, field := range fl.List {
 		if _, isEllipsis := field.Type.(*ast.Ellipsis); isEllipsis {
 			continue
 		}
+
 		if len(field.Names) == 0 {
 			out = append(out, paramSpec{expr: field.Type})
 			continue
 		}
+
 		for _, ident := range field.Names {
 			out = append(out, paramSpec{name: ident.Name, expr: field.Type})
 		}
 	}
+
 	return out
 }
 
@@ -416,5 +447,6 @@ func lowerCamel(s string) string {
 			b.WriteString(w[size:])
 		}
 	}
+
 	return b.String()
 }

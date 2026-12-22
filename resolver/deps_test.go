@@ -32,11 +32,13 @@ func loadAggregateUsecaseBundle(t *testing.T) *models.UsecaseBundle {
 			if d.Tok != token.TYPE {
 				continue
 			}
+
 			for _, spec := range d.Specs {
 				ts, ok := spec.(*ast.TypeSpec)
 				if !ok || ts.Name.Name != "usecase" {
 					continue
 				}
+
 				if st, ok := ts.Type.(*ast.StructType); ok {
 					bundle.StructType = st
 				}
@@ -47,6 +49,7 @@ func loadAggregateUsecaseBundle(t *testing.T) *models.UsecaseBundle {
 			}
 		}
 	}
+
 	require.NotNil(t, bundle.StructType)
 	require.NotNil(t, bundle.FuncConsDecl)
 	return bundle

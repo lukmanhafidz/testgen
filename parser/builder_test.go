@@ -63,15 +63,19 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 	for _, fn := range funcsByOut["v1.usecase.get-invoices_test.go"] {
 		methodFile.Add(fn)
 	}
+
+	methodFile.Commentf("%s initializes mock model variables with default values.", bundle.InitFuncName)
 	methodFile.Func().Id(bundle.InitFuncName).Params().Block().Line()
 	var methodBuf bytes.Buffer
 	require.NoError(t, methodFile.Render(&methodBuf))
 	methodOut := methodBuf.String()
 
+	assert.Contains(t, methodOut, "// TestGetInvoicesUsecase tests Usecase.GetInvoicesUsecase.")
 	assert.Contains(t, methodOut, "func (r *usecaseTestRepo) TestGetInvoicesUsecase(t *testing.T, usecase usecases.Usecase) {")
 	assert.NotContains(t, methodOut, ") bool {")
 	assert.Contains(t, methodOut, "initializeV1UsecaseData()")
 	assert.Contains(t, methodOut, `RunTest(t, "Success Get Invoices", func(t *testing.T) {`)
-	assert.Contains(t, methodOut, "}\n\nfunc initializeV1UsecaseData()")
+	assert.Contains(t, methodOut, "}\n\n// initializeV1UsecaseData initializes mock model variables with default values.")
 	assert.NotContains(t, methodOut, "}\nfunc ")
+	assert.NotContains(t, methodOut, "}\n//")
 }

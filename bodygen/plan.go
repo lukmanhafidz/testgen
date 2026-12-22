@@ -63,6 +63,7 @@ func Analyze(bundle *models.UsecaseBundle, cfg models.GenConfig, repo *models.Re
 	for name := range bundle.MethodDecls {
 		names = append(names, name)
 	}
+
 	sort.Strings(names)
 
 	for _, name := range names {
@@ -74,6 +75,7 @@ func Analyze(bundle *models.UsecaseBundle, cfg models.GenConfig, repo *models.Re
 			if step.Kind != stepHelperCall || step.TargetMethod == caller {
 				continue
 			}
+
 			if _, exists := p.methods[step.TargetMethod]; exists {
 				p.calledByOther[step.TargetMethod] = true
 			}
@@ -95,6 +97,7 @@ func HelperFuncName(methodName string) string {
 	if methodName == "" {
 		return "mockHelper"
 	}
+
 	r, size := utf8.DecodeRuneInString(methodName)
 	return "mock" + string(unicode.ToUpper(r)) + methodName[size:]
 }
@@ -113,6 +116,7 @@ func analyzeMethod(fn *ast.FuncDecl, structFields map[string]bool, bindings map[
 		if !ok {
 			return true
 		}
+
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return true
@@ -125,10 +129,12 @@ func analyzeMethod(fn *ast.FuncDecl, structFields map[string]bool, bindings map[
 				usesDB = true
 				info.DirectUsesDB = true
 			}
+
 			if !seenMocks[binding.VarExpr] {
 				seenMocks[binding.VarExpr] = true
 				info.DirectMocks = append(info.DirectMocks, binding.VarExpr)
 			}
+
 			info.Steps = append(info.Steps, bodyStep{
 				Kind:         stepMockCall,
 				Binding:      binding,
@@ -146,6 +152,7 @@ func analyzeMethod(fn *ast.FuncDecl, structFields map[string]bool, bindings map[
 				RecvName:     recvName,
 			})
 		}
+
 		return true
 	})
 
@@ -166,13 +173,16 @@ func (p *Plan) needsDBVisit(methodName string, visiting map[string]bool) bool {
 	if visiting[methodName] {
 		return false
 	}
+
 	info, ok := p.methods[methodName]
 	if !ok {
 		return false
 	}
+
 	if info.DirectUsesDB {
 		return true
 	}
+
 	visiting[methodName] = true
 	defer delete(visiting, methodName)
 
@@ -181,6 +191,7 @@ func (p *Plan) needsDBVisit(methodName string, visiting map[string]bool) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -196,10 +207,12 @@ func (p *Plan) collectUsedMocks(methodName string, visiting, seen map[string]boo
 	if visiting[methodName] {
 		return
 	}
+
 	info, ok := p.methods[methodName]
 	if !ok {
 		return
 	}
+
 	visiting[methodName] = true
 	defer delete(visiting, methodName)
 
@@ -209,6 +222,7 @@ func (p *Plan) collectUsedMocks(methodName string, visiting, seen map[string]boo
 			*out = append(*out, m)
 		}
 	}
+
 	for _, step := range info.Steps {
 		if step.Kind == stepHelperCall {
 			p.collectUsedMocks(step.TargetMethod, visiting, seen, out)
@@ -220,6 +234,7 @@ func (p *Plan) wouldCycle(from, target string) bool {
 	if from == target {
 		return true
 	}
+
 	return p.reachesMethod(target, from, map[string]bool{})
 }
 
@@ -227,10 +242,12 @@ func (p *Plan) reachesMethod(cur, goal string, visiting map[string]bool) bool {
 	if visiting[cur] {
 		return false
 	}
+
 	info, ok := p.methods[cur]
 	if !ok {
 		return false
 	}
+
 	visiting[cur] = true
 	defer delete(visiting, cur)
 
@@ -238,13 +255,16 @@ func (p *Plan) reachesMethod(cur, goal string, visiting map[string]bool) bool {
 		if step.Kind != stepHelperCall {
 			continue
 		}
+
 		if step.TargetMethod == goal {
 			return true
 		}
+
 		if p.helperSet[step.TargetMethod] && p.reachesMethod(step.TargetMethod, goal, visiting) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -258,6 +278,7 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 	if hasContextParam(params) {
 		out = append(out, jen.Id("ctx").Op(":=").Qual("context", "Background").Params())
 	}
+
 	if needsDB {
 		targetFile.ImportName(p.cfg.TestHelperPath, "testhelper")
 		targetFile.ImportName(gormPkg, "gorm")
@@ -274,11 +295,13 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 	if len(out) > 0 && len(expStmts) > 0 {
 		out = append(out, jen.Line())
 	}
+
 	out = append(out, expStmts...)
 
 	if len(out) > 0 {
 		out = append(out, jen.Line())
 	}
+
 	out = append(out, buildUsecaseInvocation(methodIdent, params, results, p.bundle.ModelVars, targetFile)...)
 
 	if len(usedMocks) > 0 {
@@ -296,6 +319,7 @@ func (p *Plan) helperCallStmt(targetMethod string) jen.Code {
 	if p.NeedsDB(targetMethod) {
 		args = append(args, jen.Id("db"))
 	}
+
 	return jen.Id("r").Dot(HelperFuncName(targetMethod)).Params(args...)
 }
 
@@ -320,13 +344,16 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File) []jen.C
 					stmts = append(stmts, jen.Comment(fmt.Sprintf("TODO: cyclic call %s.%s(...)", step.RecvName, step.TargetMethod)))
 					continue
 				}
+
 				stmts = append(stmts, p.helperCallStmt(step.TargetMethod))
 				continue
 			}
+
 			if _, scanned := p.methods[step.TargetMethod]; scanned {
 				// Pure logic helper with no mock calls — skip emitting noise.
 				continue
 			}
+
 			stmts = append(stmts, jen.Comment(fmt.Sprintf("TODO: calls %s.%s(...)", step.RecvName, step.TargetMethod)))
 		}
 	}
@@ -334,6 +361,7 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File) []jen.C
 	if usedMockPkg {
 		targetFile.ImportName(mockPkg, "mock")
 	}
+
 	return stmts
 }
 
@@ -350,6 +378,7 @@ func (p *Plan) AppendHelperFuncs(
 		if originSrc == "" {
 			originSrc = defaultMethodFile
 		}
+
 		outTestName := helper.OutputTestFileName(originSrc, p.cfg.UsecasePkg)
 		tf, exists := methodTestFiles[outTestName]
 		if !exists {
@@ -364,11 +393,14 @@ func (p *Plan) AppendHelperFuncs(
 			params = append(params, jen.Id("db").Op("*").Qual(gormPkg, "DB"))
 		}
 
+		helperName := HelperFuncName(methodName)
 		bodyStmts := p.emitMethodSteps(methodName, tf)
 		methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
+			Commentf("%s configures mock expectations for %s.", helperName, methodName).
+			Line().
 			Func().
 			Params(jen.Id("r").Op("*").Id(p.bundle.StructName)).
-			Id(HelperFuncName(methodName)).
+			Id(helperName).
 			Params(params...).
 			Block(bodyStmts...).
 			Line())
