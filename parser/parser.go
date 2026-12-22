@@ -208,6 +208,7 @@ func ResolveModelImports(
 				continue
 			}
 			mv.ImportPath = matchedPath
+			mv.ImportAlias = matchedAlias
 			for _, f := range files {
 				if matchedAlias != "" {
 					f.ImportAlias(matchedPath, matchedAlias)

@@ -22,6 +22,7 @@ var (
 	Package    = ""
 	MockInputs []string
 	ScanMocks  = true
+	GenBody    = true
 )
 
 type multiStringFlag []string
@@ -370,7 +371,7 @@ func GenerateInit(modelVars []models.ModelVar) []jen.Code {
 	return body
 }
 
-// GetFilePaths parses -package, -filename, -mocks, and -scan-mocks and returns full usecase file paths.
+// GetFilePaths parses -package, -filename, -mocks, -scan-mocks, and -gen-body and returns full usecase file paths.
 func GetFilePaths() []string {
 	var filenames multiStringFlag
 	var mockInputs multiStringFlag
@@ -378,6 +379,7 @@ func GetFilePaths() []string {
 	flag.StringVar(&Package, "package", "", "package directory of the usecase file(s)")
 	flag.Var(&mockInputs, "mocks", "manual mock file/dir or Interface=path mapping (comma-separated or repeated)")
 	flag.BoolVar(&ScanMocks, "scan-mocks", true, "auto-scan directories named mocks under module root")
+	flag.BoolVar(&GenBody, "gen-body", true, "generate RunTest success body with mock expectations")
 	flag.Parse()
 
 	if len(filenames) == 0 {
@@ -407,6 +409,22 @@ func NormalizeTestRepoName(raw string) string {
 		return raw + "TestRepo"
 	}
 	return raw
+}
+
+// RegisterModelImports registers resolved import paths and aliases for modelVars on files.
+func RegisterModelImports(modelVars []models.ModelVar, files ...*jen.File) {
+	for _, mv := range modelVars {
+		if mv.ImportPath == "" {
+			continue
+		}
+		for _, f := range files {
+			if mv.ImportAlias != "" {
+				f.ImportAlias(mv.ImportPath, mv.ImportAlias)
+			} else {
+				f.ImportName(mv.ImportPath, mv.PkgName)
+			}
+		}
+	}
 }
 
 func CollectOutputFiles(

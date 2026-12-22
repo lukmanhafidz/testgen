@@ -16,6 +16,7 @@ type depEmitter struct {
 	bundle      *models.UsecaseBundle
 	file        *jen.File
 	repo        *models.RepoMetadata
+	resolver    *depResolver
 	emitted     map[*DepNode]bool
 	aliasByPath map[string]string
 	usedAliases map[string]bool
@@ -35,7 +36,8 @@ func BuildRepoMetadata(
 		cfg:         cfg,
 		bundle:      bundle,
 		file:        file,
-		repo:        &models.RepoMetadata{FuncReturn: jen.Dict{}},
+		repo:        &models.RepoMetadata{FuncReturn: jen.Dict{}, MockBindings: map[string]models.MockBinding{}},
+		resolver:    r,
 		emitted:     map[*DepNode]bool{},
 		aliasByPath: map[string]string{},
 		usedAliases: map[string]bool{
@@ -66,7 +68,91 @@ func BuildRepoMetadata(
 		em.repo.UsecaseParams = append(em.repo.UsecaseParams, jen.Id(bundle.StructName+"Test").Dot(node.VarName))
 	}
 
+	em.buildMockBindings(top)
 	return em.repo
+}
+
+func (em *depEmitter) buildMockBindings(top []*DepNode) {
+	for _, node := range top {
+		if node == nil || node.IsGormDB {
+			continue
+		}
+		switch node.Kind {
+		case KindMock:
+			em.repo.MockBindings[node.VarName] = models.MockBinding{
+				VarExpr: "r." + node.VarName,
+				IsField: true,
+				Methods: node.Mock.Methods,
+			}
+		case KindAggregate:
+			em.bindAggregateChildren(node)
+		}
+	}
+}
+
+func (em *depEmitter) bindAggregateChildren(node *DepNode) {
+	if node.PkgInfo == nil {
+		return
+	}
+	childMocks := map[string]*DepNode{}
+	for _, child := range node.Children {
+		if child != nil && child.Kind == KindMock {
+			childMocks[child.TypeKey] = child
+		}
+	}
+	if len(childMocks) == 0 {
+		return
+	}
+
+	ts, ok := node.PkgInfo.Types[node.TypeName]
+	if !ok {
+		return
+	}
+	tsImports := node.PkgInfo.TypeImports[node.TypeName]
+
+	switch t := ts.Type.(type) {
+	case *ast.InterfaceType:
+		if t.Methods == nil {
+			return
+		}
+		for _, m := range t.Methods.List {
+			if len(m.Names) == 0 {
+				continue
+			}
+			fnType, ok := m.Type.(*ast.FuncType)
+			if !ok || countFieldList(fnType.Params) != 0 || countFieldList(fnType.Results) != 1 {
+				continue
+			}
+			retKey, _, _, _, _, _ := em.resolver.describeType(fnType.Results.List[0].Type, tsImports, node.PkgInfo.ImportPath)
+			if child, found := childMocks[retKey]; found {
+				em.repo.MockBindings[node.VarName+"."+m.Names[0].Name] = models.MockBinding{
+					VarExpr: child.VarName,
+					IsField: false,
+					Methods: child.Mock.Methods,
+				}
+			}
+		}
+	case *ast.StructType:
+		if t.Fields == nil {
+			return
+		}
+		for _, f := range t.Fields.List {
+			fieldKey, _, _, _, _, _ := em.resolver.describeType(f.Type, tsImports, node.PkgInfo.ImportPath)
+			child, found := childMocks[fieldKey]
+			if !found {
+				continue
+			}
+			for _, ident := range f.Names {
+				if ident.IsExported() {
+					em.repo.MockBindings[node.VarName+"."+ident.Name] = models.MockBinding{
+						VarExpr: child.VarName,
+						IsField: false,
+						Methods: child.Mock.Methods,
+					}
+				}
+			}
+		}
+	}
 }
 
 func (em *depEmitter) emitNode(node *DepNode) {

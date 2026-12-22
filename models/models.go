@@ -19,16 +19,43 @@ type GenConfig struct {
 	TestHelperPath    string
 	MockInputs        []string
 	ScanMocks         bool
+	GenBody           bool
 }
 
 type ModelVar struct {
-	VarName    string
-	ModelKey   string
-	PkgName    string
-	TypeName   string
-	ImportPath string
-	SourceFile string
-	MethodName string
+	VarName     string
+	ModelKey    string
+	PkgName     string
+	TypeName    string
+	ImportPath  string
+	ImportAlias string
+	SourceFile  string
+	MethodName  string
+}
+
+type MockTypeRef struct {
+	ImportPath  string
+	ImportAlias string
+	PkgName     string
+	TypeName    string
+	IsPtr       bool
+	IsSlice     bool
+	IsError     bool
+	IsContext   bool
+	IsGormTxFn  bool
+	BuiltinName string
+}
+
+type MockMethodSig struct {
+	Name    string
+	Params  []MockTypeRef
+	Results []MockTypeRef
+}
+
+type MockBinding struct {
+	VarExpr string
+	IsField bool
+	Methods map[string]MockMethodSig
 }
 
 type UsecaseBundle struct {
@@ -42,6 +69,7 @@ type UsecaseBundle struct {
 	ConstructName     string
 	InitFuncName      string
 	MethodToFile      map[string]string
+	MethodDecls       map[string]*ast.FuncDecl
 	ModelVars         []ModelVar
 	FileImportsByPath map[string]map[string]string
 	MergedImports     map[string]string
@@ -56,4 +84,5 @@ type RepoMetadata struct {
 	HasGormDB      bool
 	DbVarName      string
 	NeedsT         bool
+	MockBindings   map[string]MockBinding
 }

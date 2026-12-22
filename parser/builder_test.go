@@ -44,7 +44,7 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 		UsecaseImportPath: "indomarco-df-transaction-sch/usecases/v1",
 	}
 
-	fileOrder, testFiles, funcsByOut, resultsFunc := BuildMethodTestFiles(bundle, cfg, &models.RepoMetadata{})
+	fileOrder, testFiles, funcsByOut, resultsFunc := BuildMethodTestFiles(bundle, cfg, &models.RepoMetadata{}, nil)
 
 	require.Equal(t, []string{"v1.usecase.get-invoices_test.go"}, fileOrder)
 

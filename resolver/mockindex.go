@@ -15,6 +15,7 @@ import (
 
 	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/models"
+	"github.com/lukmanhafidz/testgen/parser"
 )
 
 const (
@@ -32,6 +33,7 @@ type MockEntry struct {
 	Dir           string
 	CtorName      string
 	Tier          int
+	Methods       map[string]models.MockMethodSig
 }
 
 // MockIndex maps interface names to candidate mock implementations ranked by tier and locality.
@@ -200,14 +202,16 @@ func (idx *MockIndex) scanDirMocks(dir string, tier int) []MockEntry {
 		return nil
 	}
 	ctors := collectMockCtors(files)
+	methods := collectMockMethods(files, idx.mainPkg, idx.rootAbs)
 	impPath := idx.importPathForDir(dir)
-	return extractMocksFromFiles(files, dir, impPath, ctors, tier)
+	return extractMocksFromFiles(files, dir, impPath, ctors, methods, tier)
 }
 
 func (idx *MockIndex) scanFileMocks(filePath string, tier int) []MockEntry {
 	dir := filepath.Dir(filePath)
 	dirFiles := parseNonTestGoFiles(dir)
 	ctors := collectMockCtors(dirFiles)
+	methods := collectMockMethods(dirFiles, idx.mainPkg, idx.rootAbs)
 
 	fset := token.NewFileSet()
 	node, err := goparser.ParseFile(fset, filePath, nil, goparser.AllErrors)
@@ -215,7 +219,7 @@ func (idx *MockIndex) scanFileMocks(filePath string, tier int) []MockEntry {
 		return nil
 	}
 	impPath := idx.importPathForDir(dir)
-	return extractMocksFromFiles([]*ast.File{node}, dir, impPath, ctors, tier)
+	return extractMocksFromFiles([]*ast.File{node}, dir, impPath, ctors, methods, tier)
 }
 
 func (idx *MockIndex) importPathForDir(dir string) string {
@@ -338,7 +342,13 @@ func collectMockCtors(files []*ast.File) map[string]string {
 	return ctors
 }
 
-func extractMocksFromFiles(files []*ast.File, dir, impPath string, ctors map[string]string, tier int) []MockEntry {
+func extractMocksFromFiles(
+	files []*ast.File,
+	dir, impPath string,
+	ctors map[string]string,
+	methodsByType map[string]map[string]models.MockMethodSig,
+	tier int,
+) []MockEntry {
 	var result []MockEntry
 	for _, file := range files {
 		pkgName := ""
@@ -368,11 +378,113 @@ func extractMocksFromFiles(files []*ast.File, dir, impPath string, ctors map[str
 					Dir:           dir,
 					CtorName:      ctors[typeName],
 					Tier:          tier,
+					Methods:       methodsByType[typeName],
 				})
 			}
 		}
 	}
 	return result
+}
+
+func collectMockMethods(files []*ast.File, mainPkg, rootAbs string) map[string]map[string]models.MockMethodSig {
+	byType := map[string]map[string]models.MockMethodSig{}
+	for _, file := range files {
+		fileImports := parser.ExtractImportsFromAST(file)
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || len(fn.Recv.List) == 0 || fn.Type == nil {
+				continue
+			}
+			methodName := fn.Name.Name
+			if methodName == "EXPECT" || !token.IsExported(methodName) {
+				continue
+			}
+			recvType := receiverTypeName(fn.Recv.List[0].Type)
+			if recvType == "" || strings.Contains(recvType, "_") {
+				continue
+			}
+			if byType[recvType] == nil {
+				byType[recvType] = map[string]models.MockMethodSig{}
+			}
+			sig := models.MockMethodSig{Name: methodName}
+			for _, p := range expandParams(fn.Type.Params) {
+				sig.Params = append(sig.Params, ParseTypeRef(p.expr, fileImports, mainPkg, rootAbs))
+			}
+			for _, r := range expandParams(fn.Type.Results) {
+				sig.Results = append(sig.Results, ParseTypeRef(r.expr, fileImports, mainPkg, rootAbs))
+			}
+			byType[recvType][methodName] = sig
+		}
+	}
+	return byType
+}
+
+func receiverTypeName(expr ast.Expr) string {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	if ident, ok := expr.(*ast.Ident); ok {
+		return ident.Name
+	}
+	return ""
+}
+
+// ParseTypeRef converts an AST type expression into a resolved MockTypeRef.
+func ParseTypeRef(expr ast.Expr, imports map[string]string, mainPkg, rootAbs string) models.MockTypeRef {
+	var ref models.MockTypeRef
+	if expr == nil {
+		return ref
+	}
+	if star, ok := expr.(*ast.StarExpr); ok {
+		ref.IsPtr = true
+		expr = star.X
+	}
+	if arr, ok := expr.(*ast.ArrayType); ok {
+		ref.IsSlice = true
+		expr = arr.Elt
+		if innerStar, ok := expr.(*ast.StarExpr); ok {
+			ref.IsPtr = true
+			expr = innerStar.X
+		}
+	}
+
+	switch t := expr.(type) {
+	case *ast.Ident:
+		if t.Name == "error" {
+			ref.IsError = true
+		} else {
+			ref.BuiltinName = t.Name
+		}
+	case *ast.SelectorExpr:
+		ident, ok := t.X.(*ast.Ident)
+		if !ok {
+			return ref
+		}
+		ref.PkgName = ident.Name
+		ref.TypeName = t.Sel.Name
+		impPath, impAlias := parser.ResolvePkgImport(ident.Name, imports, mainPkg, rootAbs)
+		ref.ImportPath = impPath
+		ref.ImportAlias = impAlias
+		if (impPath == "context" || ident.Name == "context") && t.Sel.Name == "Context" {
+			ref.IsContext = true
+		}
+	case *ast.FuncType:
+		if isGormTxFunc(t, imports, mainPkg, rootAbs) {
+			ref.IsGormTxFn = true
+		}
+	}
+	return ref
+}
+
+func isGormTxFunc(fnType *ast.FuncType, imports map[string]string, mainPkg, rootAbs string) bool {
+	params := expandParams(fnType.Params)
+	results := expandParams(fnType.Results)
+	if len(params) != 1 || len(results) != 1 {
+		return false
+	}
+	pRef := ParseTypeRef(params[0].expr, imports, mainPkg, rootAbs)
+	rRef := ParseTypeRef(results[0].expr, imports, mainPkg, rootAbs)
+	return pRef.IsPtr && pRef.ImportPath == "gorm.io/gorm" && pRef.TypeName == "DB" && rRef.IsError
 }
 
 func embedsTestifyMock(st *ast.StructType) bool {

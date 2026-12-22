@@ -62,6 +62,7 @@ testgen -package=<package-dir> -filename=<file1.go[,file2.go]>
 | `-filename` | Yes | Name(s) of the Go usecase file(s) inside `-package`. Supports comma-separated values or repeated flags. |
 | `-mocks` | No | Manual mock file/directory or explicit `InterfaceName=path` mapping (comma-separated or repeated). Paths must be inside the module root. |
 | `-scan-mocks` | No | Auto-scan directories named `mocks` under the module root (default: `true`). Set `-scan-mocks=false` to use only `-mocks` inputs. |
+| `-gen-body` | No | Generate `RunTest` success-case bodies with `.On(..., mock.Anything).Return(...).Once()`, `.Run(...)` stubs for `Transaction` callbacks and read-prefix out-params, and `AssertExpectations(t)` (default: `true`). Set `-gen-body=false` for empty stubs. |
 
 ### Examples
 
@@ -268,6 +269,10 @@ When multiple mock structs match the same interface name, `testgen` selects the 
 ```text
 .
 ├── main.go                  # CLI entrypoint, config loading, and usecase bundle scanning
+├── bodygen/
+│   ├── bodygen.go           # AST-based success-case RunTest body generator
+│   ├── bodygen_test.go      # Unit tests for body generation
+│   └── values.go            # ModelVar matching, type formatting, and zero-value helpers
 ├── examples/
 │   └── aggregate/           # Sample aggregated-constructor usecase fixture
 ├── getters/

@@ -44,6 +44,7 @@ type DepNode struct {
 	CtorImportPath string
 	CtorName       string
 	Mock           MockEntry
+	PkgInfo        *PackageInfo
 	IsTopLevel     bool
 }
 
@@ -174,6 +175,7 @@ func (r *depResolver) classifyNode(node *DepNode, depth int) {
 	}
 
 	pkgInfo := r.loader.Load(node.ImportPath)
+	node.PkgInfo = pkgInfo
 	ifaceType, isIface := lookupPackageInterface(pkgInfo, node.TypeName)
 
 	if isIface || pkgInfo == nil {

@@ -24,6 +24,7 @@ func BuildMethodTestFiles(
 	bundle *models.UsecaseBundle,
 	cfg models.GenConfig,
 	repo *models.RepoMetadata,
+	bodyBuilder func(methodIdent string, targetFile *jen.File) []jen.Code,
 ) ([]string, map[string]*jen.File, map[string][]jen.Code, []jen.Code) {
 	defaultMethodFile := helper.PickDefaultMethodFile(bundle.FilePaths)
 	var methodFileOrder []string
@@ -48,6 +49,13 @@ func BuildMethodTestFiles(
 			methodFileOrder = append(methodFileOrder, outTestName)
 		}
 
+		bodyStmts := []jen.Code{jen.Line()}
+		if bodyBuilder != nil {
+			if generated := bodyBuilder(methodIdent, methodTestFiles[outTestName]); len(generated) > 0 {
+				bodyStmts = generated
+			}
+		}
+
 		methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
 			Line().
 			Func().
@@ -60,7 +68,7 @@ func BuildMethodTestFiles(
 				jen.Id("RunTest").Params(
 					jen.Id("t"),
 					jen.Lit(helper.FormatSuccessTestName(methodIdent)),
-					jen.Func().Params(jen.Id("t").Op("*").Qual("testing", "T")).Block(jen.Line()),
+					jen.Func().Params(jen.Id("t").Op("*").Qual("testing", "T")).Block(bodyStmts...),
 				),
 			))
 

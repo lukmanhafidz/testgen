@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lukmanhafidz/testgen/bodygen"
 	"github.com/lukmanhafidz/testgen/getters"
 	"github.com/lukmanhafidz/testgen/helper"
 	"github.com/lukmanhafidz/testgen/models"
@@ -33,11 +34,19 @@ func main() {
 	}
 
 	usecaseFile := jen.NewFile("tests")
+	bundle.ModelVars = parser.ResolveModelImports(bundle.ModelVars, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, usecaseFile)
 	repo := resolver.BuildRepoMetadata(bundle, cfg, usecaseFile, mockIdx)
-	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo)
+
+	var bodyFn func(methodIdent string, targetFile *jen.File) []jen.Code
+	if cfg.GenBody {
+		bodyFn = func(methodIdent string, targetFile *jen.File) []jen.Code {
+			return bodygen.BuildMethodBody(methodIdent, bundle, cfg, repo, targetFile)
+		}
+	}
+	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo, bodyFn)
 
 	allOutputFiles := helper.CollectOutputFiles(usecaseFile, methodFileOrder, methodTestFiles, cfg)
-	bundle.ModelVars = parser.ResolveModelImports(bundle.ModelVars, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, allOutputFiles...)
+	helper.RegisterModelImports(bundle.ModelVars, allOutputFiles...)
 
 	if err := os.MkdirAll("tests", 0755); err != nil {
 		log.Fatal(err)
@@ -75,6 +84,7 @@ func loadGenConfig(firstFile *ast.File) models.GenConfig {
 		TestHelperPath:    MainPkg + "/tests/helper",
 		MockInputs:        helper.MockInputs,
 		ScanMocks:         helper.ScanMocks,
+		GenBody:           helper.GenBody,
 	}
 }
 
@@ -82,6 +92,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 	bundle := &models.UsecaseBundle{
 		FilePaths:         FilePaths,
 		MethodToFile:      map[string]string{},
+		MethodDecls:       map[string]*ast.FuncDecl{},
 		FileImportsByPath: map[string]map[string]string{},
 		MergedImports:     map[string]string{},
 	}
@@ -110,6 +121,7 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 		for _, fn := range funcs {
 			if fn != nil && fn.Recv != nil {
 				bundle.MethodToFile[fn.Name.Name] = fp
+				bundle.MethodDecls[fn.Name.Name] = fn
 				bundle.ModelVars = helper.AppendModelVars(bundle.ModelVars, seenVars, getters.GetModelsFromUsecase(fn), fp, fn.Name.Name)
 			}
 		}

@@ -16,6 +16,7 @@ type PackageInfo struct {
 	Dir         string
 	Name        string
 	Types       map[string]*ast.TypeSpec
+	TypeImports map[string]map[string]string
 	Funcs       []*ast.FuncDecl
 	FuncImports map[*ast.FuncDecl]map[string]string
 }
@@ -82,6 +83,7 @@ func parsePackageDir(dir, importPath string) *PackageInfo {
 		ImportPath:  importPath,
 		Dir:         dir,
 		Types:       map[string]*ast.TypeSpec{},
+		TypeImports: map[string]map[string]string{},
 		FuncImports: map[*ast.FuncDecl]map[string]string{},
 	}
 
@@ -106,6 +108,7 @@ func collectFileDecls(fileNode *ast.File, fileImports map[string]string, info *P
 			for _, spec := range d.Specs {
 				if ts, ok := spec.(*ast.TypeSpec); ok {
 					info.Types[ts.Name.Name] = ts
+					info.TypeImports[ts.Name.Name] = fileImports
 				}
 			}
 		case *ast.FuncDecl:
