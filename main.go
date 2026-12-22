@@ -41,7 +41,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := parser.WriteUsecaseTestFile(cfg, bundle, repo, resultsFunc, usecaseFile); err != nil {
-		log.Fatalf("error saving usecase_test.go: %v", err)
+		log.Fatalf("error saving main_test.go: %v", err)
 	}
 	if err := helper.WriteMethodTestFiles(methodFileOrder, methodTestFiles, methodFuncsByOut, bundle.InitFuncName, bundle.ModelVars); err != nil {
 		log.Fatal(err)

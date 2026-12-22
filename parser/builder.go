@@ -62,24 +62,20 @@ func BuildMethodTestFiles(
 			Id(methodName).
 			Params(jen.Id("t").Op("*").Qual("testing", "T"),
 				jen.Id("usecase").Qual(cfg.UsecaseImportPath, bundle.InterfaceName)).
-			Bool().
 			Block(
 				jen.Id(bundle.InitFuncName).Params(),
-				jen.Id("result").Op(":=").True(),
-				jen.Return(jen.Id("result"))))
+				jen.Id("RunTest").Params(
+					jen.Id("t"),
+					jen.Lit(helper.FormatSuccessTestName(methodIdent)),
+					jen.Func().Params(jen.Id("t").Op("*").Qual("testing", "T")).Block(jen.Line()),
+				),
+			))
 
-		resultName := "test" + methodIdent + "Result"
-		testFunc := jen.Statement{jen.
-			Id(resultName).
-			Op(":=").
-			Id(bundle.StructName+"Test").
+		testFunc := jen.Id(bundle.StructName+"Test").
 			Dot(methodName).
-			Params(jen.Id("t"), jen.Id(bundle.StructName)).
-			Line().
-			Qual("github.com/stretchr/testify/assert", "Equal").
-			Params(jen.Id("t"), jen.True(), jen.Id(resultName))}
+			Params(jen.Id("t"), jen.Id(bundle.StructName))
 
-		resultsFunc = append(resultsFunc, testFunc.Line().Line())
+		resultsFunc = append(resultsFunc, testFunc.Line())
 	}
 
 	if len(methodFileOrder) == 0 {

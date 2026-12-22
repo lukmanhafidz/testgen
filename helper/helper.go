@@ -194,6 +194,29 @@ func sortedModelKeys(models map[string]string) []string {
 	return keys
 }
 
+// FormatSuccessTestName builds a human-readable "Success <Words>" subtest name from a method name.
+func FormatSuccessTestName(methodName string) string {
+	trimmed := methodName
+	for _, suffix := range []string{"Usecase", "UseCase", "usecase"} {
+		if strings.HasSuffix(trimmed, suffix) {
+			trimmed = strings.TrimSuffix(trimmed, suffix)
+			break
+		}
+	}
+
+	words := splitIdentifierWords(trimmed)
+	if len(words) == 0 {
+		return "Success"
+	}
+
+	for i, w := range words {
+		runes := []rune(w)
+		runes[0] = unicode.ToUpper(runes[0])
+		words[i] = string(runes)
+	}
+	return "Success " + strings.Join(words, " ")
+}
+
 // ExtractMethodSuffix extracts up to 2 PascalCase words from a method name.
 func ExtractMethodSuffix(name string) string {
 	trimmed := strings.TrimRight(name, "0123456789")
@@ -607,12 +630,12 @@ func PickDefaultMethodFile(FilePaths []string) string {
 
 func OutputTestFileName(sourcePath, UsecasePkg string) string {
 	base := strings.TrimSuffix(filepath.Base(sourcePath), ".go")
-	if base == "usecase" {
+	if base == "usecase" || base == "main" {
 		pkgPrefix := strings.ToLower(UsecasePkg)
 		if pkgPrefix == "" {
 			pkgPrefix = "generated"
 		}
-		base = pkgPrefix + "_usecase"
+		base = pkgPrefix + "_" + base
 	}
 	return base + "_test.go"
 }

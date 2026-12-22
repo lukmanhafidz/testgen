@@ -76,5 +76,5 @@ func WriteUsecaseTestFile(
 
 	helper.AppendTestHelpers(usecaseFile)
 
-	return usecaseFile.Save(filepath.Join("tests", "usecase_test.go"))
+	return usecaseFile.Save(filepath.Join("tests", "main_test.go"))
 }

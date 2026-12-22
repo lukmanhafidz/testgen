@@ -12,7 +12,7 @@
   - Built-in providers handle `*gorm.DB` (via generated `testhelper.MockDBConn`, setting `constants.MODE = constants.MODE_UNIT_TEST` when a `constant`/`constants` package is imported), `zerolog.Logger` (`zerolog.Nop()`), `*slog.Logger` (`slog.Default()`), and `context.Context` (`context.Background()`), reusing shared instances across the dependency graph.
   - Non-interface/plain dependencies retain their resolved types as zero values.
 - **Smart Model & DTO Extraction**: Scans interface signatures, method parameters/returns (including Go generic types), composite literals, `var` declarations, and `new(...)` expressions to generate global `mock*` model variables and an initialization function—while automatically filtering out Go standard library packages, common third-party libraries, and non-model packages (`constants`, `common`, `repository`, `mocks`, `helper`).
-- **Clean Scaffolding Output**: Generates `tests/usecase_test.go`, per-file `tests/<name>_test.go` files, and `tests/helper/helper.go`.
+- **Clean Scaffolding Output**: Generates `tests/main_test.go`, per-file `tests/<name>_test.go` files, and `tests/helper/helper.go`.
 
 ## Prerequisites
 
@@ -104,7 +104,7 @@ Running `testgen` writes the generated scaffolding into `./tests`:
 tests/
 ├── helper/
 │   └── helper.go             # MockDBConn helper (go-sqlmock + GORM Postgres dialector)
-├── usecase_test.go           # Mock vars, test repo struct/constructor, Test* entrypoint, RunTest helper
+├── main_test.go              # Mock vars, test repo struct/constructor, Test* entrypoint, RunTest helper
 └── <name>_test.go            # Per-file Test<Method> stubs and init*Data() function
 ```
 
@@ -152,7 +152,7 @@ testgen -package=internal/order -filename=usecase.go
 
 Generates:
 
-**`tests/usecase_test.go`**:
+**`tests/main_test.go`**:
 
 ```go
 package tests
@@ -164,7 +164,6 @@ import (
 	mocks "github.com/example/app/mocks"
 	"github.com/example/app/model"
 	testhelper "github.com/example/app/tests/helper"
-	assert "github.com/stretchr/testify/assert"
 )
 
 var (
@@ -187,8 +186,7 @@ func TestOrderUsecase(t *testing.T) {
 	orderTestRepoTest := NewOrderTestRepo(t)
 	orderTestRepo := order.NewOrderUsecase(db, orderTestRepoTest.orderRepo)
 
-	testCreateOrderResult := orderTestRepoTest.TestCreateOrder(t, orderTestRepo)
-	assert.Equal(t, true, testCreateOrderResult)
+	orderTestRepoTest.TestCreateOrder(t, orderTestRepo)
 }
 
 func RunTest(t *testing.T, name string, fn func(t *testing.T)) {
@@ -212,10 +210,11 @@ import (
 	"github.com/example/app/model"
 )
 
-func (r *orderTestRepo) TestCreateOrder(t *testing.T, usecase order.IOrderUsecase) bool {
+func (r *orderTestRepo) TestCreateOrder(t *testing.T, usecase order.IOrderUsecase) {
 	initNewOrderUsecaseData()
-	result := true
-	return result
+	RunTest(t, "Success Create Order", func(t *testing.T) {
+
+	})
 }
 
 func initNewOrderUsecaseData() {
@@ -240,7 +239,7 @@ Contains `MockDBConn(db *gorm.DB, isCommit, isRollback bool) (*gorm.DB, sqlmock.
 3. **Manual interface mock**: A tier-1 mock supplied via `-mocks=path` (file or directory).
 4. **Aggregate container interface**: A local interface with a constructor whose mocked parameters are sub-packages, manually specified via `-mocks`, or exposed via pure zero-arg getter methods. This keeps container interfaces like `repositories.Repository` expanded even when a tier-2 auto-scanned mock exists for the container itself.
 5. **Auto-scanned interface mock**: A tier-2 mock discovered under a `mocks/` directory for interface types (and non-local types), so leaf interfaces with their own constructors are mocked instead of expanded.
-6. **Local aggregate constructor**: Local package types with an exported constructor returning that type (preferring `New*`, `Initialize*`, or `Init*`), including structs and unmocked interfaces as a fallback (printing a `note:` to stderr). `testgen` recurses into the constructor's parameters; nested leaf mocks are declared as package-level `var`s in `tests/usecase_test.go` while `*TestRepo` keeps only the usecase's top-level fields.
+6. **Local aggregate constructor**: Local package types with an exported constructor returning that type (preferring `New*`, `Initialize*`, or `Init*`), including structs and unmocked interfaces as a fallback (printing a `note:` to stderr). `testgen` recurses into the constructor's parameters; nested leaf mocks are declared as package-level `var`s in `tests/main_test.go` while `*TestRepo` keeps only the usecase's top-level fields.
 7. **Missing mock / zero value**: Interfaces without mocks or constructors emit a `// TODO: no mock found ...` zero-value variable and stderr warning; plain structs, non-local types without mocks, or types hitting the cycle/depth guard use zero values.
 
 Shared dependencies (such as a logger passed to the usecase, repository, and host constructors) are deduplicated and initialized once.
@@ -282,7 +281,7 @@ When multiple mock structs match the same interface name, `testgen` selects the 
 ├── parser/
 │   ├── builder.go           # Method test file builders
 │   ├── parser.go            # AST parsing and import path resolution
-│   └── writer.go            # Generates tests/usecase_test.go
+│   └── writer.go            # Generates tests/main_test.go
 ├── resolver/
 │   ├── deps.go              # Recursive constructor dependency resolver
 │   ├── emit.go              # Post-order RepoMetadata emitter and import aliasing

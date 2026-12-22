@@ -22,7 +22,7 @@ type depEmitter struct {
 	usedAliases map[string]bool
 }
 
-// BuildRepoMetadata resolves constructor dependencies recursively and emits RepoMetadata for usecase_test.go.
+// BuildRepoMetadata resolves constructor dependencies recursively and emits RepoMetadata for main_test.go.
 func BuildRepoMetadata(
 	bundle *models.UsecaseBundle,
 	cfg models.GenConfig,
