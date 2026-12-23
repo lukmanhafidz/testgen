@@ -108,7 +108,8 @@ func (u *usecase) DoTheJobInquiry(ctx context.Context, req *postgre.PaymentDf) e
 	repo := &models.RepoMetadata{
 		MockBindings: map[string]models.MockBinding{
 			"Repo.GetPostgre": {
-				VarExpr: "mockPostgreRepository",
+				VarExpr: "r.postgreRepository",
+				IsField: true,
 				Methods: map[string]models.MockMethodSig{
 					"FindOneFirstInvoiceDf": {
 						Name: "FindOneFirstInvoiceDf",
@@ -143,7 +144,8 @@ func (u *usecase) DoTheJobInquiry(ctx context.Context, req *postgre.PaymentDf) e
 				},
 			},
 			"Host.GetAdapterDF": {
-				VarExpr: "mockHostAdapterDFInterface",
+				VarExpr: "r.hostAdapterDFInterface",
+				IsField: true,
 				Methods: map[string]models.MockMethodSig{
 					"CheckStatus": {
 						Name: "CheckStatus",
@@ -168,19 +170,19 @@ func (u *usecase) DoTheJobInquiry(ctx context.Context, req *postgre.PaymentDf) e
 	assert.Contains(t, out, "ctx := context.Background()")
 	assert.Contains(t, out, "db, _ := testhelper.MockDBConn(nil, true, false)")
 	assert.Contains(t, out, "f := newDoTheJobInquiryFixture()")
-	assert.Contains(t, out, `mockPostgreRepository.On("FindOneFirstInvoiceDf", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {`)
+	assert.Contains(t, out, `r.postgreRepository.On("FindOneFirstInvoiceDf", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {`)
 	assert.Contains(t, out, "arg := args.Get(1).(*postgre.InvoicesDf)")
 	assert.Contains(t, out, "*arg = f.invoicesDf")
-	assert.Contains(t, out, `mockHostAdapterDFInterface.On("CheckStatus", mock.Anything, mock.Anything).Return(f.checkStatusResponse, nil).Once()`)
-	assert.Contains(t, out, `mockPostgreRepository.On("CreatePaymentDfAuditLog", mock.Anything, mock.Anything).Return(nil).Once()`)
-	assert.Contains(t, out, `mockPostgreRepository.On("Transaction", mock.Anything).Run(func(args mock.Arguments) {`)
+	assert.Contains(t, out, `r.hostAdapterDFInterface.On("CheckStatus", mock.Anything, mock.Anything).Return(f.checkStatusResponse, nil).Once()`)
+	assert.Contains(t, out, `r.postgreRepository.On("CreatePaymentDfAuditLog", mock.Anything, mock.Anything).Return(nil).Once()`)
+	assert.Contains(t, out, `r.postgreRepository.On("Transaction", mock.Anything).Run(func(args mock.Arguments) {`)
 	assert.Contains(t, out, "fn := args.Get(0).(func(tx *gorm.DB) error)")
 	assert.Contains(t, out, "_ = fn(db)")
-	assert.Contains(t, out, `mockPostgreRepository.On("UpdateInvoiceDfTx", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()`)
+	assert.Contains(t, out, `r.postgreRepository.On("UpdateInvoiceDfTx", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()`)
 	assert.Contains(t, out, "// TODO: calls u.TransactionSuccessAndSetPaymentToMars(...)")
 	assert.Contains(t, out, "require.NoError(t, usecase.DoTheJobInquiry(ctx, &f.paymentDf))")
-	assert.Contains(t, out, "mockPostgreRepository.AssertExpectations(t)")
-	assert.Contains(t, out, "mockHostAdapterDFInterface.AssertExpectations(t)")
+	assert.Contains(t, out, "r.postgreRepository.AssertExpectations(t)")
+	assert.Contains(t, out, "r.hostAdapterDFInterface.AssertExpectations(t)")
 }
 
 func TestBuildMethodBody_FlatFieldReceiver(t *testing.T) {
@@ -265,7 +267,7 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	bundle := &models.UsecaseBundle{
 		FilePaths:  []string{"usecases/v1/inquiry.go", "usecases/v1/payment.go"},
 		StructType: st,
-		StructName: "usecaseTestRepo",
+		StructName: "usecaseTestMocks",
 		MethodDecls: map[string]*ast.FuncDecl{
 			"DoTheJobInquiry":                       inquiryFn,
 			"validateInput":                         validateFn,
@@ -289,13 +291,15 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	repo := &models.RepoMetadata{
 		MockBindings: map[string]models.MockBinding{
 			"Repo.GetPostgre": {
-				VarExpr: "mockPostgreRepository",
+				VarExpr: "r.postgreRepository",
+				IsField: true,
 				Methods: map[string]models.MockMethodSig{
 					"Ping": {Name: "Ping", Params: []models.MockTypeRef{{IsContext: true}}, Results: []models.MockTypeRef{{IsError: true}}},
 				},
 			},
 			"Host.GetMarsHost": {
-				VarExpr: "mockHostMarsInterface",
+				VarExpr: "r.hostMarsInterface",
+				IsField: true,
 				Methods: map[string]models.MockMethodSig{
 					"SetDfStatus": {Name: "SetDfStatus", Params: []models.MockTypeRef{{IsContext: true}}, Results: []models.MockTypeRef{{IsError: true}}},
 				},
@@ -312,19 +316,19 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	// Caller body calls helper, skips pure logic helper, TODOs unscanned helper, and asserts transitive mocks.
 	inquiryFile := jen.NewFile("tests")
 	inquiryOut := renderBody(t, plan.BuildMethodBody("DoTheJobInquiry", inquiryFile), inquiryFile)
-	assert.Contains(t, inquiryOut, `mockPostgreRepository.On("Ping", mock.Anything).Return(nil).Once()`)
+	assert.Contains(t, inquiryOut, `r.postgreRepository.On("Ping", mock.Anything).Return(nil).Once()`)
 	assert.Contains(t, inquiryOut, "r.mockTransactionSuccessAndSetPaymentToMars()")
 	assert.NotContains(t, inquiryOut, "validateInput")
 	assert.Contains(t, inquiryOut, "// TODO: calls u.ExternalHelper(...)")
-	assert.Contains(t, inquiryOut, "mockPostgreRepository.AssertExpectations(t)")
-	assert.Contains(t, inquiryOut, "mockHostMarsInterface.AssertExpectations(t)")
+	assert.Contains(t, inquiryOut, "r.postgreRepository.AssertExpectations(t)")
+	assert.Contains(t, inquiryOut, "r.hostMarsInterface.AssertExpectations(t)")
 
 	// Origin method test reuses the helper without duplicating .On("SetDfStatus", ...).
 	paymentFile := jen.NewFile("tests")
 	paymentOut := renderBody(t, plan.BuildMethodBody("TransactionSuccessAndSetPaymentToMars", paymentFile), paymentFile)
 	assert.Contains(t, paymentOut, "r.mockTransactionSuccessAndSetPaymentToMars()")
 	assert.NotContains(t, paymentOut, `.On("SetDfStatus"`)
-	assert.Contains(t, paymentOut, "mockHostMarsInterface.AssertExpectations(t)")
+	assert.Contains(t, paymentOut, "r.hostMarsInterface.AssertExpectations(t)")
 
 	// AppendHelperFuncs emits the helper in payment_test.go (the origin file).
 	fileOrder := []string{"inquiry_test.go", "payment_test.go"}
@@ -351,10 +355,10 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	assert.NotContains(t, helperOut, "fixture ")
 	assert.Contains(t, helperOut, "errSetDfStatus error")
 	assert.Contains(t, helperOut, "// mockTransactionSuccessAndSetPaymentToMars configures mock expectations for TransactionSuccessAndSetPaymentToMars.")
-	assert.Contains(t, helperOut, "func (r *usecaseTestRepo) mockTransactionSuccessAndSetPaymentToMars(opts ...mockTransactionSuccessAndSetPaymentToMarsOpts) bool {")
+	assert.Contains(t, helperOut, "func (r *usecaseTestMocks) mockTransactionSuccessAndSetPaymentToMars(opts ...mockTransactionSuccessAndSetPaymentToMarsOpts) bool {")
 	assert.Contains(t, helperOut, "var opt mockTransactionSuccessAndSetPaymentToMarsOpts")
 	assert.Contains(t, helperOut, "if len(opts) > 0 {")
-	assert.Contains(t, helperOut, `mockHostMarsInterface.On("SetDfStatus", mock.Anything).Return(opt.errSetDfStatus).Once()`)
+	assert.Contains(t, helperOut, `r.hostMarsInterface.On("SetDfStatus", mock.Anything).Return(opt.errSetDfStatus).Once()`)
 	assert.Contains(t, helperOut, "if opt.errSetDfStatus != nil {\n\t\treturn true\n\t}\n\n\treturn false")
 	assert.Contains(t, helperOut, "}\n\n// mockTransactionSuccessAndSetPaymentToMars configures mock expectations")
 	assert.NotContains(t, helperOut, "}\nfunc ")

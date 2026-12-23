@@ -23,7 +23,8 @@ func loadAggregateUsecaseBundle(t *testing.T) *models.UsecaseBundle {
 	require.NoError(t, err)
 
 	bundle := &models.UsecaseBundle{
-		StructName:    "usecaseTestRepo",
+		StructName:    "usecaseTestMocks",
+		InterfaceName: "Usecase",
 		MergedImports: parser.ParseImportAST(ucPath),
 	}
 	for _, decl := range fileNode.Decls {
@@ -137,7 +138,7 @@ func TestResolveTopLevel_FallbackToConstructorWhenNoMock(t *testing.T) {
 	assert.Equal(t, "InitializePostgreRepository", top[0].Children[0].CtorName)
 }
 
-func TestBuildRepoMetadata_TopLevelStructFieldsAndGlobalLeafMocks(t *testing.T) {
+func TestBuildRepoMetadata_MocksOnlyStructAndNoGlobalVars(t *testing.T) {
 	cfg := baseTestConfig(t)
 	cfg.UsecaseImportPath = cfg.MainPkg + "/examples/aggregate/usecase"
 	cfg.UsecasePkg = "usecase"
@@ -151,26 +152,43 @@ func TestBuildRepoMetadata_TopLevelStructFieldsAndGlobalLeafMocks(t *testing.T) 
 	f := jen.NewFile("tests")
 	repo := BuildRepoMetadata(bundle, cfg, f, idx)
 
-	assert.Len(t, repo.StructFields, 4)
-	assert.Len(t, repo.FuncReturn, 4)
-	assert.Len(t, repo.GlobalMockVars, 3)
+	assert.Len(t, repo.StructFields, 3)
+	assert.Len(t, repo.FuncReturn, 3)
+	assert.Len(t, repo.UsecaseParams, 4)
 
-	f.Var().Defs(repo.GlobalMockVars...)
-	f.Type().Id(bundle.StructName).Struct(repo.StructFields...)
-	f.Func().Id("InitializeV1TestRepo").Params(jen.Id("t").Op("*").Qual("testing", "T")).Op("*").Id(bundle.StructName).Block(
-		jen.Add(repo.ModelsPtr...),
-		jen.Return(jen.Op("&").Id(bundle.StructName).Values(repo.FuncReturn)),
-	)
+	assert.Equal(t, "r.postgreRepository", repo.MockBindings["Repo.GetPostgre"].VarExpr)
+	assert.True(t, repo.MockBindings["Repo.GetPostgre"].IsField)
+	assert.Equal(t, "r.redisRepository", repo.MockBindings["Repo.GetRedis"].VarExpr)
+	assert.True(t, repo.MockBindings["Repo.GetRedis"].IsField)
+	assert.Equal(t, "r.hostMarsInterface", repo.MockBindings["Host.Mars"].VarExpr)
+	assert.True(t, repo.MockBindings["Host.Mars"].IsField)
+
+	f.Type().Id(bundle.StructName).Struct(repo.StructFields...).Line()
+	f.Func().Id("newV1UsecaseTestSetup").
+		Params(jen.Id("t").Op("*").Qual("testing", "T")).
+		Params(
+			jen.Qual(cfg.UsecaseImportPath, bundle.InterfaceName),
+			jen.Op("*").Id(bundle.StructName),
+		).
+		Block(
+			jen.Id("t").Dot("Helper").Params().Line(),
+			jen.Add(repo.ModelsPtr...),
+			jen.Return(
+				jen.Qual(cfg.UsecaseImportPath, bundle.FuncConsDecl.Name.Name).Params(repo.UsecaseParams...),
+				jen.Op("&").Id(bundle.StructName).Values(repo.FuncReturn),
+			),
+		).Line()
 
 	var buf bytes.Buffer
 	require.NoError(t, f.Render(&buf))
 	out := buf.String()
+	_, err = goparser.ParseFile(token.NewFileSet(), "main_test.go", out, goparser.AllErrors)
+	require.NoError(t, err, out)
 
-	assert.Contains(t, out, "type usecaseTestRepo struct {\n\tRepo   repositories.Repository\n\tLogs   *slog.Logger\n\tHost   hosts.Host\n\tConfig configs.Config\n}")
-	assert.Contains(t, out, "mockPostgreRepository = postgreMock.NewMockPostgreRepository(t)")
-	assert.Contains(t, out, "mockRedisRepository = redisMock.NewMockRedisRepository(t)")
-	assert.Contains(t, out, "mockHostMarsInterface = testmocks.NewMockHostMarsInterface(t)")
-	assert.NotContains(t, out, "mockPostgreRepository :=")
-	assert.NotContains(t, out, "mockRedisRepository :=")
-	assert.NotContains(t, out, "mockHostMarsInterface :=")
+	assert.Contains(t, out, "type usecaseTestMocks struct {\n\tpostgreRepository *postgreMock.MockPostgreRepository\n\tredisRepository   *redisMock.MockRedisRepository\n\thostMarsInterface *testmocks.MockHostMarsInterface\n}")
+	assert.Contains(t, out, "postgreRepository := postgreMock.NewMockPostgreRepository(t)")
+	assert.Contains(t, out, "redisRepository := redisMock.NewMockRedisRepository(t)")
+	assert.Contains(t, out, "hostMarsInterface := testmocks.NewMockHostMarsInterface(t)")
+	assert.Contains(t, out, "return usecase.InitializeV1Usecase(")
+	assert.NotContains(t, out, "var (")
 }

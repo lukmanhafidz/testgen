@@ -70,7 +70,7 @@ func newDepResolver(cfg models.GenConfig, bundle *models.UsecaseBundle, idx *Moc
 		mockIndex:     idx,
 		nodesByKey:    map[string]*DepNode{},
 		visiting:      map[string]bool{},
-		usedVarNames:  map[string]bool{},
+		usedVarNames:  map[string]bool{"t": true},
 		fieldNamesMap: map[string][]string{},
 	}
 	r.indexStructFields(bundle)
@@ -371,7 +371,7 @@ func (r *depResolver) assignNestedNames(top []*DepNode) {
 		if n.VarName == "" {
 			base := lowerCamel(n.TypeName)
 			if n.Kind == KindMock {
-				base = "mock" + n.Mock.InterfaceName
+				base = lowerCamel(n.Mock.InterfaceName)
 			} else if n.Kind == KindMissingMock {
 				base = "mock" + n.TypeName
 			}

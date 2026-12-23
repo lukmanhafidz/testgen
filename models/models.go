@@ -75,13 +75,10 @@ type UsecaseBundle struct {
 }
 
 type RepoMetadata struct {
-	GlobalMockVars []jen.Code
-	StructFields   []jen.Code
-	ModelsPtr      []jen.Code
-	FuncReturn     jen.Dict
-	UsecaseParams  []jen.Code
-	HasGormDB      bool
-	DbVarName      string
-	NeedsT         bool
-	MockBindings   map[string]MockBinding
+	StructFields  []jen.Code
+	ModelsPtr     []jen.Code
+	FuncReturn    jen.Dict
+	UsecaseParams []jen.Code
+	HasGormDB     bool
+	MockBindings  map[string]MockBinding
 }

@@ -71,9 +71,9 @@ func BuildMethodTestFiles(
 			).
 			Line())
 
-		testFunc := jen.Id(bundle.StructName+"Test").
+		testFunc := jen.Id("m").
 			Dot(methodName).
-			Params(jen.Id("t"), jen.Id(bundle.StructName))
+			Params(jen.Id("t"), jen.Id("uc"))
 
 		resultsFunc = append(resultsFunc, testFunc.Line())
 	}
@@ -88,16 +88,9 @@ func BuildMethodTestFiles(
 }
 
 func buildTestFuncName(constructorName string) string {
-	switch {
-	case strings.HasPrefix(constructorName, "New"):
-		return "Test" + strings.TrimPrefix(constructorName, "New")
-	case strings.HasPrefix(constructorName, "Initialize"):
-		return "Test" + strings.TrimPrefix(constructorName, "Initialize")
-	case strings.HasPrefix(constructorName, "Init"):
-		return "Test" + strings.TrimPrefix(constructorName, "Init")
-	case strings.HasPrefix(constructorName, "Test"):
+	if strings.HasPrefix(constructorName, "Test") {
 		return constructorName
-	default:
-		return "Test" + constructorName
 	}
+
+	return "Test" + helper.TrimConstructorPrefix(constructorName)
 }

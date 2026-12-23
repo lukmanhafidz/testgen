@@ -53,21 +53,8 @@ func BuildRepoMetadata(
 		em.emitNode(node)
 	}
 
-	seenField := map[*DepNode]bool{}
 	for _, node := range top {
-		if node.IsGormDB {
-			em.repo.UsecaseParams = append(em.repo.UsecaseParams, jen.Id(node.VarName))
-			continue
-		}
-
-		if !seenField[node] {
-			seenField[node] = true
-			fieldType := em.emitFieldType(node)
-			em.repo.StructFields = append(em.repo.StructFields, jen.Id(node.VarName).Add(fieldType))
-			em.repo.FuncReturn[jen.Id(node.VarName)] = jen.Id(node.VarName)
-		}
-
-		em.repo.UsecaseParams = append(em.repo.UsecaseParams, jen.Id(bundle.StructName+"Test").Dot(node.VarName))
+		em.repo.UsecaseParams = append(em.repo.UsecaseParams, jen.Id(node.VarName))
 	}
 
 	em.buildMockBindings(top)
@@ -135,8 +122,8 @@ func (em *depEmitter) bindAggregateChildren(node *DepNode) {
 			retKey, _, _, _, _, _ := em.resolver.describeType(fnType.Results.List[0].Type, tsImports, node.PkgInfo.ImportPath)
 			if child, found := childMocks[retKey]; found {
 				em.repo.MockBindings[node.VarName+"."+m.Names[0].Name] = models.MockBinding{
-					VarExpr: child.VarName,
-					IsField: false,
+					VarExpr: "r." + child.VarName,
+					IsField: true,
 					Methods: child.Mock.Methods,
 				}
 			}
@@ -156,8 +143,8 @@ func (em *depEmitter) bindAggregateChildren(node *DepNode) {
 			for _, ident := range f.Names {
 				if ident.IsExported() {
 					em.repo.MockBindings[node.VarName+"."+ident.Name] = models.MockBinding{
-						VarExpr: child.VarName,
-						IsField: false,
+						VarExpr: "r." + child.VarName,
+						IsField: true,
 						Methods: child.Mock.Methods,
 					}
 				}
@@ -177,12 +164,6 @@ func (em *depEmitter) emitNode(node *DepNode) {
 		em.emitNode(child)
 	}
 
-	if node.IsTopLevel && node.IsGormDB {
-		em.repo.HasGormDB = true
-		em.repo.DbVarName = node.VarName
-		return
-	}
-
 	switch node.Kind {
 	case KindMock:
 		em.emitMock(node)
@@ -197,32 +178,18 @@ func (em *depEmitter) emitNode(node *DepNode) {
 	}
 }
 
-func (em *depEmitter) emitFieldType(node *DepNode) jen.Code {
-	if node.Kind == KindMock {
-		em.registerMockImport(node.Mock)
-		return jen.Op("*").Qual(node.Mock.ImportPath, node.Mock.TypeName)
-	}
-
-	return em.nodeTypeCode(node)
-}
-
 func (em *depEmitter) emitMock(node *DepNode) {
 	em.registerMockImport(node.Mock)
-	mockQual := jen.Qual(node.Mock.ImportPath, node.Mock.TypeName)
-	fieldType := jen.Op("*").Add(mockQual)
+	fieldType := jen.Op("*").Qual(node.Mock.ImportPath, node.Mock.TypeName)
 
-	assignOp := ":="
-	if !node.IsTopLevel {
-		assignOp = "="
-		em.repo.GlobalMockVars = append(em.repo.GlobalMockVars, jen.Id(node.VarName).Add(fieldType))
-	}
+	em.repo.StructFields = append(em.repo.StructFields, jen.Id(node.VarName).Add(fieldType))
+	em.repo.FuncReturn[jen.Id(node.VarName)] = jen.Id(node.VarName)
 
 	var initStmt jen.Code
 	if node.Mock.CtorName != "" {
-		em.repo.NeedsT = true
-		initStmt = jen.Id(node.VarName).Op(assignOp).Qual(node.Mock.ImportPath, node.Mock.CtorName).Params(jen.Id("t")).Line()
+		initStmt = jen.Id(node.VarName).Op(":=").Qual(node.Mock.ImportPath, node.Mock.CtorName).Params(jen.Id("t")).Line()
 	} else {
-		initStmt = jen.Id(node.VarName).Op(assignOp).Id("new").Params(mockQual).Line()
+		initStmt = jen.Id(node.VarName).Op(":=").Id("new").Params(jen.Qual(node.Mock.ImportPath, node.Mock.TypeName)).Line()
 	}
 
 	em.repo.ModelsPtr = append(em.repo.ModelsPtr, initStmt)
@@ -245,6 +212,7 @@ func (em *depEmitter) emitProvider(node *DepNode) {
 
 	var initStmt jen.Code
 	if node.IsGormDB {
+		em.repo.HasGormDB = true
 		initStmt = jen.List(jen.Id(node.VarName), jen.Id("_")).Op(":=").Add(spec.Expr(em.cfg, em.file)).Line()
 	} else {
 		initStmt = jen.Id(node.VarName).Op(":=").Add(spec.Expr(em.cfg, em.file)).Line()

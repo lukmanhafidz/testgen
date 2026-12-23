@@ -113,7 +113,7 @@ Running `testgen` creates these files inside `./tests`:
 tests/
 ├── helper/
 │   └── helper.go       # MockDBConn helper for mocking a GORM Postgres connection with go-sqlmock
-├── main_test.go        # Nested mock vars (if any), test repo setup, Test* entrypoint, and RunTest helper
+├── main_test.go        # Mocks struct, new*TestSetup(t), Test* entrypoint, and RunTest helper
 └── <name>_test.go      # One test file per usecase source file with per-method fixtures and Test<Method> functions
 ```
 
@@ -170,24 +170,26 @@ import (
 	testhelper "github.com/example/app/tests/helper"
 )
 
-type orderTestRepo struct {
+// orderTestMocks holds mocked dependencies for IOrderUsecase.
+type orderTestMocks struct {
 	orderRepo *mocks.IOrderRepo
 }
 
-// NewOrderTestRepo initializes mocked dependencies and returns a orderTestRepo.
-func NewOrderTestRepo(t *testing.T) *orderTestRepo {
+// newOrderUsecaseTestSetup initializes mocked dependencies and constructs a IOrderUsecase for testing.
+func newOrderUsecaseTestSetup(t *testing.T) (order.IOrderUsecase, *orderTestMocks) {
+	t.Helper()
+
+	db, _ := testhelper.MockDBConn(nil, false, false)
 	orderRepo := mocks.NewIOrderRepo(t)
 
-	return &orderTestRepo{orderRepo: orderRepo}
+	return order.NewOrderUsecase(db, orderRepo), &orderTestMocks{orderRepo: orderRepo}
 }
 
 // TestOrderUsecase runs unit tests for IOrderUsecase.
 func TestOrderUsecase(t *testing.T) {
-	db, _ := testhelper.MockDBConn(nil, false, false)
-	orderTestRepoTest := NewOrderTestRepo(t)
-	orderTestRepo := order.NewOrderUsecase(db, orderTestRepoTest.orderRepo)
+	uc, m := newOrderUsecaseTestSetup(t)
 
-	orderTestRepoTest.TestCreateOrder(t, orderTestRepo)
+	m.TestCreateOrder(t, uc)
 }
 
 // RunTest executes a subtest and stops the parent test immediately on failure.
@@ -229,7 +231,7 @@ func newCreateOrderFixture() createOrderFixture {
 }
 
 // TestCreateOrder tests IOrderUsecase.CreateOrder.
-func (r *orderTestRepo) TestCreateOrder(t *testing.T, usecase order.IOrderUsecase) {
+func (r *orderTestMocks) TestCreateOrder(t *testing.T, usecase order.IOrderUsecase) {
 	RunTest(t, "Success Create Order", func(t *testing.T) {
 		f := newCreateOrderFixture()
 
@@ -265,7 +267,7 @@ When `testgen` looks at your constructor parameters, it wires each dependency in
 ### Good to Know
 
 - **Mock constructors**: Supports mockery-style `New<Mock>(t)` (automatically passes `t *testing.T`) and falls back to `new(mocks.<Mock>)`.
-- **Naming pattern**: `*Usecase` becomes `*TestRepo` (e.g., `orderUsecase` → `orderTestRepo`), `New*`/`Initialize*`/`Init*` becomes `Test*` (e.g., `NewOrderUsecase` → `TestOrderUsecase`), and each method's test data lives in `<method>Fixture` + `new<Method>Fixture()`.
+- **Naming pattern**: `*Usecase` becomes `*TestMocks` (e.g., `orderUsecase` → `orderTestMocks`), `New*`/`Initialize*`/`Init*` becomes `new<Name>TestSetup(t)` and `Test<Name>` (e.g., `NewOrderUsecase` → `newOrderUsecaseTestSetup(t)` and `TestOrderUsecase`), and each method's test data lives in `<method>Fixture` + `new<Method>Fixture()`.
 - **Smart filtering**: Standard library packages, common frameworks (Fiber, Gin, Echo, GORM, loggers, etc.), and non-model folders (`constants`, `common`, `repository`, `mocks`, `helper`) are skipped when creating fixture fields.
 - **Cross-calling methods**: If one usecase method calls another method on the same usecase, `testgen` generates a reusable `mock<Method>()` helper in that method's test file and reuses it. When the helper uses fixture data or has error-returning mock calls (or calls another helper that does), it also generates an optional `mock<Method>Opts` struct with `fixture` overrides and/or early-returning error injection.
 

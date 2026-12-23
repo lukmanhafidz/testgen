@@ -543,17 +543,43 @@ func GetFilePaths() []string {
 	return paths
 }
 
-// NormalizeTestRepoName converts a usecase struct or constructor name into its *TestRepo equivalent.
-func NormalizeTestRepoName(raw string) string {
-	if strings.Contains(raw, "Usecase") {
-		return strings.ReplaceAll(raw, "Usecase", "TestRepo")
+// NormalizeTestMocksName converts a usecase struct name into its unexported *TestMocks equivalent.
+func NormalizeTestMocksName(raw string) string {
+	name := raw
+	switch {
+	case strings.Contains(name, "Usecase"):
+		name = strings.ReplaceAll(name, "Usecase", "TestMocks")
+	case strings.Contains(name, "UseCase"):
+		name = strings.ReplaceAll(name, "UseCase", "TestMocks")
+	case !strings.Contains(name, "TestMocks"):
+		name += "TestMocks"
 	}
 
-	if !strings.Contains(raw, "TestRepo") {
-		return raw + "TestRepo"
+	return LowerFirst(name)
+}
+
+// TrimConstructorPrefix strips leading New, Initialize, or Init prefixes from a constructor name.
+func TrimConstructorPrefix(name string) string {
+	switch {
+	case strings.HasPrefix(name, "New"):
+		return strings.TrimPrefix(name, "New")
+	case strings.HasPrefix(name, "Initialize"):
+		return strings.TrimPrefix(name, "Initialize")
+	case strings.HasPrefix(name, "Init"):
+		return strings.TrimPrefix(name, "Init")
+	default:
+		return name
+	}
+}
+
+// BuildTestSetupFuncName builds the test setup helper function name from a usecase constructor name.
+func BuildTestSetupFuncName(consName string) string {
+	base := TrimConstructorPrefix(consName)
+	if base == "" {
+		base = "Usecase"
 	}
 
-	return raw
+	return "new" + UpperFirst(base) + "TestSetup"
 }
 
 // RegisterModelImports registers resolved import paths and aliases for modelVars on files.

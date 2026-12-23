@@ -24,7 +24,7 @@ func TestFormatSuccessTestName(t *testing.T) {
 func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 	bundle := &models.UsecaseBundle{
 		FilePaths:     []string{"usecases/v1/v1.usecase.go", "usecases/v1/v1.usecase.get-invoices.go"},
-		StructName:    "usecaseTestRepo",
+		StructName:    "usecaseTestMocks",
 		InterfaceName: "Usecase",
 		MethodToFile: map[string]string{
 			"GetInvoicesUsecase": "usecases/v1/v1.usecase.get-invoices.go",
@@ -59,7 +59,7 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 	require.NoError(t, mainFile.Render(&mainBuf))
 	mainOut := mainBuf.String()
 
-	assert.Contains(t, mainOut, "usecaseTestRepoTest.TestGetInvoicesUsecase(t, usecaseTestRepo)")
+	assert.Contains(t, mainOut, "m.TestGetInvoicesUsecase(t, uc)")
 	assert.NotContains(t, mainOut, "assert.Equal")
 	assert.NotContains(t, mainOut, "Result :=")
 
@@ -78,10 +78,70 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 	assert.Contains(t, methodOut, "type getInvoicesUsecaseFixture struct {")
 	assert.Contains(t, methodOut, "func newGetInvoicesUsecaseFixture() getInvoicesUsecaseFixture {")
 	assert.Contains(t, methodOut, "// TestGetInvoicesUsecase tests Usecase.GetInvoicesUsecase.")
-	assert.Contains(t, methodOut, "func (r *usecaseTestRepo) TestGetInvoicesUsecase(t *testing.T, usecase usecases.Usecase) {")
+	assert.Contains(t, methodOut, "func (r *usecaseTestMocks) TestGetInvoicesUsecase(t *testing.T, usecase usecases.Usecase) {")
 	assert.NotContains(t, methodOut, ") bool {")
 	assert.NotContains(t, methodOut, "initializeV1UsecaseData")
 	assert.Contains(t, methodOut, `RunTest(t, "Success Get Invoices", func(t *testing.T) {`)
 	assert.NotContains(t, methodOut, "}\nfunc ")
 	assert.NotContains(t, methodOut, "}\n//")
+}
+
+func TestBuildUsecaseTestFile_RendersSetupWithoutGlobals(t *testing.T) {
+	cfg := models.GenConfig{
+		UsecasePkg:        "order",
+		UsecaseImportPath: "example.com/app/internal/order",
+		TestHelperPath:    "example.com/app/tests/helper",
+		ConstantsPath:     "example.com/app/constants",
+	}
+	bundle := &models.UsecaseBundle{
+		StructName:    "orderTestMocks",
+		InterfaceName: "IOrderUsecase",
+		ConstructName: "newOrderUsecaseTestSetup",
+		FuncConsDecl: &ast.FuncDecl{
+			Name: ast.NewIdent("NewOrderUsecase"),
+		},
+	}
+	repo := &models.RepoMetadata{
+		HasGormDB: true,
+		StructFields: []jen.Code{
+			jen.Id("orderRepo").Op("*").Qual("example.com/app/mocks", "IOrderRepo"),
+		},
+		ModelsPtr: []jen.Code{
+			jen.List(jen.Id("db"), jen.Id("_")).Op(":=").Qual(cfg.TestHelperPath, "MockDBConn").Params(jen.Nil(), jen.False(), jen.False()).Line(),
+			jen.Id("orderRepo").Op(":=").Qual("example.com/app/mocks", "NewIOrderRepo").Params(jen.Id("t")).Line(),
+		},
+		FuncReturn: jen.Dict{
+			jen.Id("orderRepo"): jen.Id("orderRepo"),
+		},
+		UsecaseParams: []jen.Code{
+			jen.Id("db"),
+			jen.Id("orderRepo"),
+		},
+	}
+	resultsFunc := []jen.Code{
+		jen.Id("m").Dot("TestCreateOrder").Params(jen.Id("t"), jen.Id("uc")).Line(),
+	}
+
+	f := jen.NewFile("tests")
+	f.ImportName(cfg.UsecaseImportPath, cfg.UsecasePkg)
+	f.ImportName(cfg.TestHelperPath, "testhelper")
+	f.ImportName("example.com/app/mocks", "mocks")
+	BuildUsecaseTestFile(cfg, bundle, repo, resultsFunc, f)
+
+	var buf bytes.Buffer
+	require.NoError(t, f.Render(&buf))
+	out := buf.String()
+	_, err := goparser.ParseFile(token.NewFileSet(), "main_test.go", out, goparser.AllErrors)
+	require.NoError(t, err, out)
+
+	assert.NotContains(t, out, "var (")
+	assert.Contains(t, out, "type orderTestMocks struct {")
+	assert.Contains(t, out, "func newOrderUsecaseTestSetup(t *testing.T) (order.IOrderUsecase, *orderTestMocks) {")
+	assert.Contains(t, out, "t.Helper()")
+	assert.Contains(t, out, "constants.MODE = constants.MODE_UNIT_TEST")
+	assert.Contains(t, out, "db, _ := testhelper.MockDBConn(nil, false, false)")
+	assert.Contains(t, out, "orderRepo := mocks.NewIOrderRepo(t)")
+	assert.Contains(t, out, "return order.NewOrderUsecase(db, orderRepo), &orderTestMocks{orderRepo: orderRepo}")
+	assert.Contains(t, out, "uc, m := newOrderUsecaseTestSetup(t)")
+	assert.Contains(t, out, "m.TestCreateOrder(t, uc)")
 }

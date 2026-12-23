@@ -169,8 +169,8 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 		log.Fatalf("no constructor function found in %v", FilePaths)
 	}
 
-	bundle.StructName = helper.NormalizeTestRepoName(bundle.RawStructName)
-	bundle.ConstructName = helper.NormalizeTestRepoName(bundle.FuncConsDecl.Name.Name)
+	bundle.StructName = helper.NormalizeTestMocksName(bundle.RawStructName)
+	bundle.ConstructName = helper.BuildTestSetupFuncName(bundle.FuncConsDecl.Name.Name)
 
 	return bundle
 }

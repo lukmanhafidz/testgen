@@ -84,3 +84,16 @@ func TestBuildFixtureDecls(t *testing.T) {
 	assert.NotContains(t, out, "other")
 	assert.Contains(t, out, "}\n\n// newCreateOrderFixture")
 }
+
+func TestNormalizeTestMocksNameAndSetupFuncName(t *testing.T) {
+	assert.Equal(t, "orderTestMocks", NormalizeTestMocksName("orderUsecase"))
+	assert.Equal(t, "orderTestMocks", NormalizeTestMocksName("OrderUsecase"))
+	assert.Equal(t, "usecaseTestMocks", NormalizeTestMocksName("usecase"))
+	assert.Equal(t, "approvalTestMocks", NormalizeTestMocksName("approvalUseCase"))
+	assert.Equal(t, "orderTestMocks", NormalizeTestMocksName("orderTestMocks"))
+
+	assert.Equal(t, "newOrderUsecaseTestSetup", BuildTestSetupFuncName("NewOrderUsecase"))
+	assert.Equal(t, "newV1UsecaseTestSetup", BuildTestSetupFuncName("InitializeV1Usecase"))
+	assert.Equal(t, "newApprovalUsecaseTestSetup", BuildTestSetupFuncName("InitApprovalUsecase"))
+	assert.Equal(t, "newCreateUsecaseTestSetup", BuildTestSetupFuncName("CreateUsecase"))
+}
