@@ -34,7 +34,8 @@ func main() {
 	}
 
 	usecaseFile := jen.NewFile("tests")
-	bundle.ModelVars = parser.ResolveModelImports(bundle.ModelVars, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir, usecaseFile)
+	bundle.ModelVars = parser.ResolveModelImports(bundle.ModelVars, bundle.FileImportsByPath, bundle.MergedImports, cfg.MainPkg, cfg.CurrentDir)
+	helper.AssignFixtureFieldNames(bundle.ModelVars)
 	repo := resolver.BuildRepoMetadata(bundle, cfg, usecaseFile, mockIdx)
 
 	var bodyPlan *bodygen.Plan
@@ -44,13 +45,18 @@ func main() {
 		bodyFn = bodyPlan.BuildMethodBody
 	}
 
-	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc := parser.BuildMethodTestFiles(bundle, cfg, repo, bodyFn)
+	methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc, emittedFixtures := parser.BuildMethodTestFiles(bundle, cfg, repo, bodyFn)
 	if bodyPlan != nil {
-		bodyPlan.AppendHelperFuncs(&methodFileOrder, methodTestFiles, methodFuncsByOut)
+		bodyPlan.AppendHelperFuncs(&methodFileOrder, methodTestFiles, methodFuncsByOut, emittedFixtures)
 	}
 
-	allOutputFiles := helper.CollectOutputFiles(usecaseFile, methodFileOrder, methodTestFiles, cfg)
-	helper.RegisterModelImports(bundle.ModelVars, allOutputFiles...)
+	helper.CollectOutputFiles(usecaseFile, methodFileOrder, methodTestFiles, cfg)
+	methodFiles := make([]*jen.File, 0, len(methodFileOrder))
+	for _, outName := range methodFileOrder {
+		methodFiles = append(methodFiles, methodTestFiles[outName])
+	}
+
+	helper.RegisterModelImports(bundle.ModelVars, methodFiles...)
 
 	if err := os.MkdirAll("tests", 0755); err != nil {
 		log.Fatal(err)
@@ -64,7 +70,7 @@ func main() {
 		log.Fatalf("error saving main_test.go: %v", err)
 	}
 
-	if err := helper.WriteMethodTestFiles(methodFileOrder, methodTestFiles, methodFuncsByOut, bundle.InitFuncName, bundle.ModelVars); err != nil {
+	if err := helper.WriteMethodTestFiles(methodFileOrder, methodTestFiles, methodFuncsByOut); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -165,7 +171,6 @@ func scanUsecaseFiles(FilePaths []string, parsedFiles []*ast.File) *models.Useca
 
 	bundle.StructName = helper.NormalizeTestRepoName(bundle.RawStructName)
 	bundle.ConstructName = helper.NormalizeTestRepoName(bundle.FuncConsDecl.Name.Name)
-	bundle.InitFuncName = parser.BuildInitFuncName(bundle.FuncConsDecl.Name.Name)
 
 	return bundle
 }

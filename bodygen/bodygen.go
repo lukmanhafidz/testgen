@@ -34,6 +34,7 @@ func buildMockExpectation(
 	modelVars []models.ModelVar,
 	targetFile *jen.File,
 	errFieldName string,
+	usedFixture *bool,
 ) (jen.Code, bool) {
 	sig, hasSig := binding.Methods[calledMethod]
 	onArgs := make([]jen.Code, 0, 1+argCount)
@@ -66,7 +67,7 @@ func buildMockExpectation(
 			valRef.IsPtr = false
 			runStmts := []jen.Code{
 				jen.Id("arg").Op(":=").Id("args").Dot("Get").Params(jen.Lit(outIdx)).Assert(typeCodeForRef(outRef, targetFile)),
-				jen.Op("*").Id("arg").Op("=").Add(valueExprForTypeRef(valRef, methodIdent, modelVars, targetFile)),
+				jen.Op("*").Id("arg").Op("=").Add(valueExprForTypeRef(valRef, methodIdent, modelVars, targetFile, usedFixture)),
 			}
 			if errFieldName != "" {
 				runStmts = []jen.Code{
@@ -85,7 +86,7 @@ func buildMockExpectation(
 					continue
 				}
 
-				retArgs = append(retArgs, valueExprForTypeRef(res, methodIdent, modelVars, targetFile))
+				retArgs = append(retArgs, valueExprForTypeRef(res, methodIdent, modelVars, targetFile, usedFixture))
 			}
 
 			chain = chain.Dot("Return").Params(retArgs...)
@@ -110,10 +111,11 @@ func buildUsecaseInvocation(
 	params, results []models.MockTypeRef,
 	modelVars []models.ModelVar,
 	targetFile *jen.File,
+	usedFixture *bool,
 ) []jen.Code {
 	callArgs := make([]jen.Code, 0, len(params))
 	for _, p := range params {
-		callArgs = append(callArgs, valueExprForTypeRef(p, methodIdent, modelVars, targetFile))
+		callArgs = append(callArgs, valueExprForTypeRef(p, methodIdent, modelVars, targetFile, usedFixture))
 	}
 
 	callExpr := jen.Id("usecase").Dot(methodIdent).Params(callArgs...)

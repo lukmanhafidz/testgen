@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"log"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dave/jennifer/jen"
 	"github.com/lukmanhafidz/testgen/models"
@@ -244,10 +246,42 @@ func FormatSuccessTestName(methodName string) string {
 	return "Success " + strings.Join(words, " ")
 }
 
-// ExtractMethodSuffix extracts up to 2 PascalCase words from a method name.
-func ExtractMethodSuffix(name string) string {
-	words := extractTitleWords(name, []string{"Usecase", "UseCase", "usecase", "TestRepo"}, true, 2)
-	return strings.Join(words, "")
+// UpperFirst returns s with its first Unicode rune uppercased.
+func UpperFirst(s string) string {
+	if s == "" {
+		return ""
+	}
+
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// LowerFirst returns s with its first Unicode rune lowercased.
+func LowerFirst(s string) string {
+	if s == "" {
+		return ""
+	}
+
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToLower(r)) + s[size:]
+}
+
+// FixtureTypeName returns the per-method fixture struct name.
+func FixtureTypeName(methodName string) string {
+	if methodName == "" {
+		return "methodFixture"
+	}
+
+	return LowerFirst(methodName) + "Fixture"
+}
+
+// FixtureFuncName returns the per-method fixture factory function name.
+func FixtureFuncName(methodName string) string {
+	if methodName == "" {
+		return "newMethodFixture"
+	}
+
+	return "new" + UpperFirst(methodName) + "Fixture"
 }
 
 // SplitIdentifierWords splits a CamelCase or delimited identifier into individual word tokens.
@@ -285,39 +319,29 @@ func SplitIdentifierWords(s string) []string {
 	return words
 }
 
-// BuildMockVarName builds the mock variable name, appending the usecase suffix unless already present.
-func BuildMockVarName(typeName, usecaseSuffix string) string {
-	if usecaseSuffix == "" || strings.Contains(strings.ToLower(typeName), strings.ToLower(usecaseSuffix)) {
-		return "mock" + typeName
-	}
-
-	return "mock" + typeName + usecaseSuffix
-}
-
-// AppendModelVars builds deduplicated ModelVar entries using the method name suffix.
+// AppendModelVars builds per-method deduplicated ModelVar entries.
 func AppendModelVars(
 	existing []models.ModelVar,
 	seen map[string]bool,
 	rawModels map[string]string,
 	sourceFile, methodName string,
 ) []models.ModelVar {
-	suffix := ExtractMethodSuffix(methodName)
 	for _, modelKey := range sortedModelKeys(rawModels) {
 		part := strings.Split(modelKey, ".")
 		if len(part) < 2 {
 			continue
 		}
 
-		pkgName := part[0]
-		typeName := part[1]
-		varName := BuildMockVarName(typeName, suffix)
-		if seen[varName] {
+		key := methodName + "|" + modelKey
+		if seen[key] {
 			continue
 		}
 
-		seen[varName] = true
+		seen[key] = true
+		pkgName := part[0]
+		typeName := part[1]
 		existing = append(existing, models.ModelVar{
-			VarName:    varName,
+			VarName:    LowerFirst(typeName),
 			ModelKey:   modelKey,
 			PkgName:    pkgName,
 			TypeName:   typeName,
@@ -327,6 +351,71 @@ func AppendModelVars(
 	}
 
 	return existing
+}
+
+// AssignFixtureFieldNames assigns unique, Go-valid struct field names per method for modelVars.
+func AssignFixtureFieldNames(modelVars []models.ModelVar) {
+	grouped := map[string][]int{}
+	var methodOrder []string
+	for i, mv := range modelVars {
+		if _, exists := grouped[mv.MethodName]; !exists {
+			methodOrder = append(methodOrder, mv.MethodName)
+		}
+
+		grouped[mv.MethodName] = append(grouped[mv.MethodName], i)
+	}
+
+	for _, methodName := range methodOrder {
+		indices := grouped[methodName]
+		sort.Slice(indices, func(a, b int) bool {
+			ma, mb := modelVars[indices[a]], modelVars[indices[b]]
+			if ma.ModelKey != mb.ModelKey {
+				return ma.ModelKey < mb.ModelKey
+			}
+
+			return ma.TypeName < mb.TypeName
+		})
+
+		used := map[string]bool{}
+		for _, idx := range indices {
+			mv := modelVars[idx]
+			candidate := LowerFirst(mv.TypeName)
+			if candidate == "" || token.Lookup(candidate) != token.IDENT || used[candidate] {
+				prefix := LowerFirst(mv.PkgName)
+				if prefix == "" {
+					prefix = "val"
+				}
+
+				candidate = prefix + UpperFirst(mv.TypeName)
+			}
+
+			if token.Lookup(candidate) != token.IDENT || used[candidate] {
+				base := candidate
+				for n := 2; ; n++ {
+					next := fmt.Sprintf("%s%d", base, n)
+					if !used[next] {
+						candidate = next
+						break
+					}
+				}
+			}
+
+			used[candidate] = true
+			modelVars[idx].VarName = candidate
+		}
+	}
+}
+
+// ModelVarsForMethod returns sorted ModelVar entries belonging to methodName.
+func ModelVarsForMethod(modelVars []models.ModelVar, methodName string) []models.ModelVar {
+	var out []models.ModelVar
+	for _, mv := range modelVars {
+		if mv.MethodName == methodName {
+			out = append(out, mv)
+		}
+	}
+
+	return sortModelVars(out)
 }
 
 func sortModelVars(modelVars []models.ModelVar) []models.ModelVar {
@@ -350,46 +439,38 @@ func modelTypeExpr(mv models.ModelVar) jen.Code {
 	return jen.Id(mv.PkgName).Dot(mv.TypeName)
 }
 
-func renderGroupedModelVars(modelVars []models.ModelVar, render func(mv models.ModelVar) jen.Code) []jen.Code {
-	var body []jen.Code
-	var methodOrder []string
-	grouped := map[string][]models.ModelVar{}
-
-	for _, mv := range modelVars {
-		if _, exists := grouped[mv.MethodName]; !exists {
-			methodOrder = append(methodOrder, mv.MethodName)
-		}
-
-		grouped[mv.MethodName] = append(grouped[mv.MethodName], mv)
+// BuildFixtureDecls builds the per-method fixture struct and factory function declarations.
+func BuildFixtureDecls(methodName string, modelVars []models.ModelVar, targetFile *jen.File) []jen.Code {
+	vars := ModelVarsForMethod(modelVars, methodName)
+	if len(vars) == 0 {
+		return nil
 	}
 
-	for idx, methodName := range methodOrder {
-		if idx > 0 {
-			body = append(body, jen.Line())
-		}
-
-		if methodName != "" {
-			body = append(body, jen.Comment(methodName))
-		}
-
-		for _, mv := range sortModelVars(grouped[methodName]) {
-			body = append(body, render(mv))
-		}
+	if targetFile != nil {
+		RegisterModelImports(vars, targetFile)
 	}
 
-	return body
-}
+	structFields := make([]jen.Code, 0, len(vars))
+	initDict := jen.Dict{}
+	for _, mv := range vars {
+		structFields = append(structFields, jen.Id(mv.VarName).Add(modelTypeExpr(mv)))
+		initDict[jen.Id(mv.VarName)] = jen.Add(modelTypeExpr(mv)).Op("{}")
+	}
 
-func GenerateMockVars(modelVars []models.ModelVar) []jen.Code {
-	return renderGroupedModelVars(modelVars, func(mv models.ModelVar) jen.Code {
-		return jen.Id(mv.VarName).Add(modelTypeExpr(mv))
-	})
-}
-
-func GenerateInit(modelVars []models.ModelVar) []jen.Code {
-	return renderGroupedModelVars(modelVars, func(mv models.ModelVar) jen.Code {
-		return jen.Id(mv.VarName).Op("=").Add(modelTypeExpr(mv)).Op("{}")
-	})
+	fixtureType := FixtureTypeName(methodName)
+	fixtureFunc := FixtureFuncName(methodName)
+	return []jen.Code{
+		jen.Commentf("%s holds test data for %s.", fixtureType, methodName).
+			Line().
+			Type().Id(fixtureType).Struct(structFields...).
+			Line(),
+		jen.Commentf("%s returns default test data for %s.", fixtureFunc, methodName).
+			Line().
+			Func().Id(fixtureFunc).Params().Id(fixtureType).Block(
+			jen.Return(jen.Id(fixtureType).Values(initDict)),
+		).
+			Line(),
+	}
 }
 
 // ListNonTestGoFiles returns sorted paths of non-test .go files directly inside dir.
@@ -596,22 +677,11 @@ func WriteMethodTestFiles(
 	methodFileOrder []string,
 	methodTestFiles map[string]*jen.File,
 	methodFuncsByOut map[string][]jen.Code,
-	InitFuncName string,
-	modelVars []models.ModelVar,
 ) error {
-	for i, outName := range methodFileOrder {
+	for _, outName := range methodFileOrder {
 		tf := methodTestFiles[outName]
 		for _, fn := range methodFuncsByOut[outName] {
 			tf.Add(fn)
-		}
-
-		if i == 0 {
-			tf.Commentf("%s initializes mock model variables with default values.", InitFuncName)
-			tf.Func().
-				Id(InitFuncName).
-				Params().
-				Block(GenerateInit(modelVars)...).
-				Line()
 		}
 
 		if err := tf.Save(filepath.Join("tests", outName)); err != nil {

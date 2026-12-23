@@ -3,6 +3,8 @@ package parser
 import (
 	"bytes"
 	"go/ast"
+	goparser "go/parser"
+	"go/token"
 	"testing"
 
 	"github.com/dave/jennifer/jen"
@@ -24,7 +26,6 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 		FilePaths:     []string{"usecases/v1/v1.usecase.go", "usecases/v1/v1.usecase.get-invoices.go"},
 		StructName:    "usecaseTestRepo",
 		InterfaceName: "Usecase",
-		InitFuncName:  "initializeV1UsecaseData",
 		MethodToFile: map[string]string{
 			"GetInvoicesUsecase": "usecases/v1/v1.usecase.get-invoices.go",
 		},
@@ -38,15 +39,19 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 				},
 			},
 		},
+		ModelVars: []models.ModelVar{
+			{VarName: "invoice", PkgName: "model", TypeName: "Invoice", ModelKey: "model.Invoice", MethodName: "GetInvoicesUsecase"},
+		},
 	}
 	cfg := models.GenConfig{
 		UsecasePkg:        "usecases",
 		UsecaseImportPath: "indomarco-df-transaction-sch/usecases/v1",
 	}
 
-	fileOrder, testFiles, funcsByOut, resultsFunc := BuildMethodTestFiles(bundle, cfg, &models.RepoMetadata{}, nil)
+	fileOrder, testFiles, funcsByOut, resultsFunc, emittedFixtures := BuildMethodTestFiles(bundle, cfg, &models.RepoMetadata{}, nil)
 
 	require.Equal(t, []string{"v1.usecase.get-invoices_test.go"}, fileOrder)
+	assert.True(t, emittedFixtures["GetInvoicesUsecase"])
 
 	mainFile := jen.NewFile("tests")
 	mainFile.Func().Id("TestV1Usecase").Params(jen.Id("t").Op("*").Qual("testing", "T")).Block(resultsFunc...)
@@ -64,18 +69,19 @@ func TestBuildMethodTestFiles_RunTestAndOneLineCall(t *testing.T) {
 		methodFile.Add(fn)
 	}
 
-	methodFile.Commentf("%s initializes mock model variables with default values.", bundle.InitFuncName)
-	methodFile.Func().Id(bundle.InitFuncName).Params().Block().Line()
 	var methodBuf bytes.Buffer
 	require.NoError(t, methodFile.Render(&methodBuf))
 	methodOut := methodBuf.String()
+	_, err := goparser.ParseFile(token.NewFileSet(), "v1.usecase.get-invoices_test.go", methodOut, goparser.AllErrors)
+	require.NoError(t, err, methodOut)
 
+	assert.Contains(t, methodOut, "type getInvoicesUsecaseFixture struct {")
+	assert.Contains(t, methodOut, "func newGetInvoicesUsecaseFixture() getInvoicesUsecaseFixture {")
 	assert.Contains(t, methodOut, "// TestGetInvoicesUsecase tests Usecase.GetInvoicesUsecase.")
 	assert.Contains(t, methodOut, "func (r *usecaseTestRepo) TestGetInvoicesUsecase(t *testing.T, usecase usecases.Usecase) {")
 	assert.NotContains(t, methodOut, ") bool {")
-	assert.Contains(t, methodOut, "initializeV1UsecaseData()")
+	assert.NotContains(t, methodOut, "initializeV1UsecaseData")
 	assert.Contains(t, methodOut, `RunTest(t, "Success Get Invoices", func(t *testing.T) {`)
-	assert.Contains(t, methodOut, "}\n\n// initializeV1UsecaseData initializes mock model variables with default values.")
 	assert.NotContains(t, methodOut, "}\nfunc ")
 	assert.NotContains(t, methodOut, "}\n//")
 }

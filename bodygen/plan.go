@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"sort"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/dave/jennifer/jen"
 	"github.com/lukmanhafidz/testgen/helper"
@@ -36,10 +34,11 @@ type methodAnalysis struct {
 }
 
 type helperOptField struct {
-	StepIndex    int
-	FieldName    string
-	IsNestedOpts bool
-	NestedType   string
+	StepIndex         int
+	FieldName         string
+	IsNestedOpts      bool
+	NestedType        string
+	NestedReturnsBool bool
 }
 
 // Plan holds the Pass-1 call-graph and mock-usage analysis for all scanned usecase methods.
@@ -113,30 +112,12 @@ func HelperFuncName(methodName string) string {
 		return "mockHelper"
 	}
 
-	return "mock" + upperFirst(methodName)
+	return "mock" + helper.UpperFirst(methodName)
 }
 
 // HelperOptsTypeName returns the optional error-injection struct name for a helper method.
 func HelperOptsTypeName(methodName string) string {
 	return HelperFuncName(methodName) + "Opts"
-}
-
-func upperFirst(s string) string {
-	if s == "" {
-		return ""
-	}
-
-	r, size := utf8.DecodeRuneInString(s)
-	return string(unicode.ToUpper(r)) + s[size:]
-}
-
-func lowerFirst(s string) string {
-	if s == "" {
-		return ""
-	}
-
-	r, size := utf8.DecodeRuneInString(s)
-	return string(unicode.ToLower(r)) + s[size:]
 }
 
 func uniqueFieldName(base string, counts map[string]int) string {
@@ -148,6 +129,79 @@ func uniqueFieldName(base string, counts map[string]int) string {
 	return fmt.Sprintf("%s%d", base, counts[base])
 }
 
+func (p *Plan) helperUsesFixture(methodName string) bool {
+	info, ok := p.methods[methodName]
+	if !ok {
+		return false
+	}
+
+	for _, step := range info.Steps {
+		if step.Kind != stepMockCall {
+			continue
+		}
+
+		sig, hasSig := step.Binding.Methods[step.CalledMethod]
+		if !hasSig {
+			continue
+		}
+
+		if findGormTxParamIndex(sig.Params) < 0 {
+			if _, outRef, ok := findOutParam(step.CalledMethod, sig); ok {
+				valRef := outRef
+				valRef.IsPtr = false
+				if _, found := findMatchingModelVar(valRef, methodName, p.bundle.ModelVars); found {
+					return true
+				}
+			}
+		}
+
+		for _, res := range sig.Results {
+			if res.IsError || res.IsContext || res.BuiltinName != "" {
+				continue
+			}
+
+			if _, found := findMatchingModelVar(res, methodName, p.bundle.ModelVars); found {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func (p *Plan) helperHasErrorStop(methodName string) bool {
+	return p.helperHasErrorStopVisit(methodName, map[string]bool{})
+}
+
+func (p *Plan) helperHasErrorStopVisit(methodName string, visiting map[string]bool) bool {
+	if !p.helperSet[methodName] || visiting[methodName] {
+		return false
+	}
+
+	info, ok := p.methods[methodName]
+	if !ok {
+		return false
+	}
+
+	visiting[methodName] = true
+	defer delete(visiting, methodName)
+
+	for _, step := range info.Steps {
+		switch step.Kind {
+		case stepMockCall:
+			if sig, hasSig := step.Binding.Methods[step.CalledMethod]; hasSig && hasErrorResult(sig.Results) {
+				return true
+			}
+		case stepHelperCall:
+			if p.helperSet[step.TargetMethod] && !p.wouldCycle(methodName, step.TargetMethod) && p.helperHasErrorStopVisit(step.TargetMethod, visiting) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 func (p *Plan) hasHelperOpts(methodName string) bool {
 	return p.hasHelperOptsVisit(methodName, map[string]bool{})
 }
@@ -155,6 +209,10 @@ func (p *Plan) hasHelperOpts(methodName string) bool {
 func (p *Plan) hasHelperOptsVisit(methodName string, visiting map[string]bool) bool {
 	if !p.helperSet[methodName] || visiting[methodName] {
 		return false
+	}
+
+	if p.helperUsesFixture(methodName) {
+		return true
 	}
 
 	info, ok := p.methods[methodName]
@@ -196,16 +254,17 @@ func (p *Plan) buildHelperOpts(methodName string) []helperOptField {
 			if sig, hasSig := step.Binding.Methods[step.CalledMethod]; hasSig && hasErrorResult(sig.Results) {
 				fields = append(fields, helperOptField{
 					StepIndex: i,
-					FieldName: uniqueFieldName("err"+upperFirst(step.CalledMethod), counts),
+					FieldName: uniqueFieldName("err"+helper.UpperFirst(step.CalledMethod), counts),
 				})
 			}
 		case stepHelperCall:
 			if p.helperSet[step.TargetMethod] && !p.wouldCycle(methodName, step.TargetMethod) && p.hasHelperOpts(step.TargetMethod) {
 				fields = append(fields, helperOptField{
-					StepIndex:    i,
-					FieldName:    uniqueFieldName(lowerFirst(step.TargetMethod)+"Opts", counts),
-					IsNestedOpts: true,
-					NestedType:   HelperOptsTypeName(step.TargetMethod),
+					StepIndex:         i,
+					FieldName:         uniqueFieldName(helper.LowerFirst(step.TargetMethod)+"Opts", counts),
+					IsNestedOpts:      true,
+					NestedType:        HelperOptsTypeName(step.TargetMethod),
+					NestedReturnsBool: p.helperHasErrorStop(step.TargetMethod),
 				})
 			}
 		}
@@ -385,6 +444,16 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 	params, results := extractMethodSignature(methodIdent, p.bundle, p.cfg)
 	needsDB := p.NeedsDB(methodIdent)
 	usedMocks := p.UsedMocks(methodIdent)
+	usedFixture := false
+
+	var expStmts []jen.Code
+	if p.helperSet[methodIdent] {
+		expStmts = []jen.Code{p.helperCallStmt(methodIdent)}
+	} else {
+		expStmts = p.emitMethodSteps(methodIdent, targetFile, false, false, false, &usedFixture)
+	}
+
+	invokeStmts := buildUsecaseInvocation(methodIdent, params, results, p.bundle.ModelVars, targetFile, &usedFixture)
 
 	var out []jen.Code
 	if hasContextParam(params) {
@@ -397,11 +466,8 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 		out = append(out, jen.List(jen.Id("db"), jen.Id("_")).Op(":=").Qual(p.cfg.TestHelperPath, "MockDBConn").Params(jen.Nil(), jen.True(), jen.False()))
 	}
 
-	var expStmts []jen.Code
-	if p.helperSet[methodIdent] {
-		expStmts = []jen.Code{p.helperCallStmt(methodIdent)}
-	} else {
-		expStmts = p.emitMethodSteps(methodIdent, targetFile, false)
+	if usedFixture {
+		out = append(out, jen.Id("f").Op(":=").Id(helper.FixtureFuncName(methodIdent)).Params())
 	}
 
 	if len(out) > 0 && len(expStmts) > 0 {
@@ -414,7 +480,7 @@ func (p *Plan) BuildMethodBody(methodIdent string, targetFile *jen.File) []jen.C
 		out = append(out, jen.Line())
 	}
 
-	out = append(out, buildUsecaseInvocation(methodIdent, params, results, p.bundle.ModelVars, targetFile)...)
+	out = append(out, invokeStmts...)
 
 	if len(usedMocks) > 0 {
 		out = append(out, jen.Line())
@@ -436,7 +502,7 @@ func (p *Plan) helperCallStmt(targetMethod string, extraArgs ...jen.Code) jen.Co
 	return jen.Id("r").Dot(HelperFuncName(targetMethod)).Params(args...)
 }
 
-func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpts bool) []jen.Code {
+func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpts, withFixture, returnsBool bool, usedFixture *bool) []jen.Code {
 	info, ok := p.methods[methodIdent]
 	if !ok {
 		return nil
@@ -457,6 +523,15 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpt
 		)
 	}
 
+	if withFixture {
+		stmts = append(stmts,
+			jen.Id("f").Op(":=").Id(helper.FixtureFuncName(methodIdent)).Params(),
+			jen.If(jen.Id("opt").Dot("fixture").Op("!=").Nil()).Block(
+				jen.Id("f").Op("=").Op("*").Id("opt").Dot("fixture"),
+			).Line(),
+		)
+	}
+
 	usedMockPkg := false
 
 	for i, step := range info.Steps {
@@ -464,7 +539,7 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpt
 		case stepMockCall:
 			usedMockPkg = true
 			optField, hasErr := stepFieldByIdx[i]
-			expStmt, _ := buildMockExpectation(step.Binding, step.CalledMethod, step.ArgCount, methodIdent, p.bundle.ModelVars, targetFile, optField.FieldName)
+			expStmt, _ := buildMockExpectation(step.Binding, step.CalledMethod, step.ArgCount, methodIdent, p.bundle.ModelVars, targetFile, optField.FieldName, usedFixture)
 			stmts = append(stmts, expStmt)
 			if hasErr {
 				stmts = append(stmts, jen.If(jen.Id("opt").Dot(optField.FieldName).Op("!=").Nil()).Block(
@@ -479,9 +554,14 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpt
 				}
 
 				if optField, hasNested := stepFieldByIdx[i]; hasNested {
-					stmts = append(stmts, jen.If(p.helperCallStmt(step.TargetMethod, jen.Id("opt").Dot(optField.FieldName))).Block(
-						jen.Return(jen.True()),
-					).Line())
+					if optField.NestedReturnsBool {
+						stmts = append(stmts, jen.If(p.helperCallStmt(step.TargetMethod, jen.Id("opt").Dot(optField.FieldName))).Block(
+							jen.Return(jen.True()),
+						).Line())
+						continue
+					}
+
+					stmts = append(stmts, p.helperCallStmt(step.TargetMethod, jen.Id("opt").Dot(optField.FieldName)))
 					continue
 				}
 
@@ -498,7 +578,7 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpt
 		}
 	}
 
-	if withOpts {
+	if returnsBool {
 		stmts = append(stmts, jen.Return(jen.False()))
 	}
 
@@ -510,11 +590,12 @@ func (p *Plan) emitMethodSteps(methodIdent string, targetFile *jen.File, withOpt
 }
 
 // AppendHelperFuncs emits reusable mock<Method>([db *gorm.DB, ][opts ...mock<Method>Opts]) helper methods
-// (plus their optional error-injection structs when applicable) into each helper's origin test file.
+// (plus their optional fixture/error-injection structs when applicable) into each helper's origin test file.
 func (p *Plan) AppendHelperFuncs(
 	methodFileOrder *[]string,
 	methodTestFiles map[string]*jen.File,
 	methodFuncsByOut map[string][]jen.Code,
+	emittedFixtures map[string]bool,
 ) {
 	defaultMethodFile := helper.PickDefaultMethodFile(p.bundle.FilePaths)
 
@@ -532,6 +613,15 @@ func (p *Plan) AppendHelperFuncs(
 			*methodFileOrder = append(*methodFileOrder, outTestName)
 		}
 
+		if emittedFixtures == nil || !emittedFixtures[methodName] {
+			if decls := helper.BuildFixtureDecls(methodName, p.bundle.ModelVars, tf); len(decls) > 0 {
+				methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], decls...)
+				if emittedFixtures != nil {
+					emittedFixtures[methodName] = true
+				}
+			}
+		}
+
 		var params []jen.Code
 		if p.NeedsDB(methodName) {
 			tf.ImportName(gormPkg, "gorm")
@@ -539,12 +629,18 @@ func (p *Plan) AppendHelperFuncs(
 		}
 
 		helperName := HelperFuncName(methodName)
+		withFixture := p.helperUsesFixture(methodName)
+		returnsBool := p.helperHasErrorStop(methodName)
 		optFields := p.helperOpts[methodName]
-		withOpts := len(optFields) > 0
+		withOpts := withFixture || len(optFields) > 0
 
 		if withOpts {
 			optsType := HelperOptsTypeName(methodName)
-			structFields := make([]jen.Code, 0, len(optFields))
+			structFields := make([]jen.Code, 0, len(optFields)+1)
+			if withFixture {
+				structFields = append(structFields, jen.Id("fixture").Op("*").Id(helper.FixtureTypeName(methodName)))
+			}
+
 			for _, field := range optFields {
 				if field.IsNestedOpts {
 					structFields = append(structFields, jen.Id(field.FieldName).Id(field.NestedType))
@@ -554,8 +650,15 @@ func (p *Plan) AppendHelperFuncs(
 				structFields = append(structFields, jen.Id(field.FieldName).Error())
 			}
 
+			optsComment := fmt.Sprintf("%s configures error injection for %s.", optsType, helperName)
+			if withFixture && len(optFields) > 0 {
+				optsComment = fmt.Sprintf("%s configures fixture overrides and error injection for %s.", optsType, helperName)
+			} else if withFixture || !returnsBool {
+				optsComment = fmt.Sprintf("%s configures fixture overrides for %s.", optsType, helperName)
+			}
+
 			methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], jen.
-				Commentf("%s configures error injection for %s.", optsType, helperName).
+				Comment(optsComment).
 				Line().
 				Type().Id(optsType).Struct(structFields...).
 				Line())
@@ -563,7 +666,7 @@ func (p *Plan) AppendHelperFuncs(
 			params = append(params, jen.Id("opts").Op("...").Id(optsType))
 		}
 
-		bodyStmts := p.emitMethodSteps(methodName, tf, withOpts)
+		bodyStmts := p.emitMethodSteps(methodName, tf, withOpts, withFixture, returnsBool, nil)
 		fnStmt := jen.
 			Commentf("%s configures mock expectations for %s.", helperName, methodName).
 			Line().
@@ -571,7 +674,7 @@ func (p *Plan) AppendHelperFuncs(
 			Params(jen.Id("r").Op("*").Id(p.bundle.StructName)).
 			Id(helperName).
 			Params(params...)
-		if withOpts {
+		if returnsBool {
 			fnStmt = fnStmt.Bool()
 		}
 

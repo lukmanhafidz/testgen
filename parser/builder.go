@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/dave/jennifer/jen"
@@ -9,30 +8,18 @@ import (
 	"github.com/lukmanhafidz/testgen/models"
 )
 
-// BuildInitFuncName creates the init-data function name without duplicating "init".
-func BuildInitFuncName(consName string) string {
-	if consName == "" {
-		return "initData"
-	}
-
-	if strings.Contains(strings.ToLower(consName), "init") {
-		return strings.ToLower(consName[:1]) + consName[1:] + "Data"
-	}
-
-	return fmt.Sprintf("init%sData", consName)
-}
-
 func BuildMethodTestFiles(
 	bundle *models.UsecaseBundle,
 	cfg models.GenConfig,
 	repo *models.RepoMetadata,
 	bodyBuilder func(methodIdent string, targetFile *jen.File) []jen.Code,
-) ([]string, map[string]*jen.File, map[string][]jen.Code, []jen.Code) {
+) ([]string, map[string]*jen.File, map[string][]jen.Code, []jen.Code, map[string]bool) {
 	defaultMethodFile := helper.PickDefaultMethodFile(bundle.FilePaths)
 	var methodFileOrder []string
 	methodFuncsByOut := map[string][]jen.Code{}
 	methodTestFiles := map[string]*jen.File{}
 	var resultsFunc []jen.Code
+	emittedFixtures := map[string]bool{}
 
 	for _, methodList := range bundle.InterfaceType.Methods.List {
 		if len(methodList.Names) == 0 {
@@ -53,6 +40,13 @@ func BuildMethodTestFiles(
 			methodFileOrder = append(methodFileOrder, outTestName)
 		}
 
+		if !emittedFixtures[methodIdent] {
+			if decls := helper.BuildFixtureDecls(methodIdent, bundle.ModelVars, methodTestFiles[outTestName]); len(decls) > 0 {
+				methodFuncsByOut[outTestName] = append(methodFuncsByOut[outTestName], decls...)
+				emittedFixtures[methodIdent] = true
+			}
+		}
+
 		bodyStmts := []jen.Code{jen.Line()}
 		if bodyBuilder != nil {
 			if generated := bodyBuilder(methodIdent, methodTestFiles[outTestName]); len(generated) > 0 {
@@ -69,7 +63,6 @@ func BuildMethodTestFiles(
 			Params(jen.Id("t").Op("*").Qual("testing", "T"),
 				jen.Id("usecase").Qual(cfg.UsecaseImportPath, bundle.InterfaceName)).
 			Block(
-				jen.Id(bundle.InitFuncName).Params(),
 				jen.Id("RunTest").Params(
 					jen.Id("t"),
 					jen.Lit(helper.FormatSuccessTestName(methodIdent)),
@@ -91,7 +84,7 @@ func BuildMethodTestFiles(
 		methodFileOrder = append(methodFileOrder, outTestName)
 	}
 
-	return methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc
+	return methodFileOrder, methodTestFiles, methodFuncsByOut, resultsFunc, emittedFixtures
 }
 
 func buildTestFuncName(constructorName string) string {

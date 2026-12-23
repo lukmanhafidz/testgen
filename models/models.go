@@ -67,7 +67,6 @@ type UsecaseBundle struct {
 	InterfaceName     string
 	FuncConsDecl      *ast.FuncDecl
 	ConstructName     string
-	InitFuncName      string
 	MethodToFile      map[string]string
 	MethodDecls       map[string]*ast.FuncDecl
 	ModelVars         []ModelVar

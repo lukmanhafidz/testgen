@@ -8,7 +8,7 @@
 - **Wires up mocks automatically**: Looks for mocks in your `mocks/` folders (or custom paths via `-mocks`). Works with both simple constructors and grouped constructors (such as a `Repository` or `Host` wrapper holding multiple sub-repositories).
 - **Generates starter "happy path" tests**: By default (`-gen-body=true`), fills each `RunTest` block with `.On(..., mock.Anything).Return(...).Once()`, handles GORM transaction callbacks and pointer query parameters, reuses helper methods when one usecase method calls another, and appends `AssertExpectations(t)`. Use `-gen-body=false` if you prefer empty test stubs.
 - **Handles common dependencies out of the box**: Automatically provides `*gorm.DB` (via a generated `go-sqlmock` helper), `zerolog.Logger`, `*slog.Logger`, and `context.Context`.
-- **Creates sample data variables**: Collects the request/response models used in your usecase into grouped `mock*` variables and an `init*Data()` function so you can plug in test data easily.
+- **Creates per-method test data fixtures**: Collects the request/response models each method uses into a local `<method>Fixture` struct and `new<Method>Fixture()` function in that method's test file—no global model variables or shared `init*Data()` function.
 
 > **P.S.** "Happy path" just means the normal success case—where everything goes right and nothing returns an error.
 
@@ -113,8 +113,8 @@ Running `testgen` creates these files inside `./tests`:
 tests/
 ├── helper/
 │   └── helper.go       # MockDBConn helper for mocking a GORM Postgres connection with go-sqlmock
-├── main_test.go        # Shared mock* variables, test repo setup, Test* entrypoint, and RunTest helper
-└── <name>_test.go      # One test file per usecase source file with Test<Method> functions and init*Data()
+├── main_test.go        # Nested mock vars (if any), test repo setup, Test* entrypoint, and RunTest helper
+└── <name>_test.go      # One test file per usecase source file with per-method fixtures and Test<Method> functions
 ```
 
 > **Note:** If a source file is named `usecase.go` or `main.go`, its test file is prefixed with the package name (for example, `order_usecase_test.go` for `package order`).
@@ -167,14 +167,7 @@ import (
 
 	"github.com/example/app/internal/order"
 	mocks "github.com/example/app/mocks"
-	"github.com/example/app/model"
 	testhelper "github.com/example/app/tests/helper"
-)
-
-var (
-	// CreateOrder
-	mockCreateOrderReq       model.CreateOrderReq
-	mockOrderRespCreateOrder model.OrderResp
 )
 
 type orderTestRepo struct {
@@ -221,24 +214,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// createOrderFixture holds test data for CreateOrder.
+type createOrderFixture struct {
+	createOrderReq model.CreateOrderReq
+	orderResp      model.OrderResp
+}
+
+// newCreateOrderFixture returns default test data for CreateOrder.
+func newCreateOrderFixture() createOrderFixture {
+	return createOrderFixture{
+		createOrderReq: model.CreateOrderReq{},
+		orderResp:      model.OrderResp{},
+	}
+}
+
 // TestCreateOrder tests IOrderUsecase.CreateOrder.
 func (r *orderTestRepo) TestCreateOrder(t *testing.T, usecase order.IOrderUsecase) {
-	initNewOrderUsecaseData()
 	RunTest(t, "Success Create Order", func(t *testing.T) {
-		r.orderRepo.On("Create", mock.Anything).Return(mockOrderRespCreateOrder, nil).Once()
+		f := newCreateOrderFixture()
 
-		_, err := usecase.CreateOrder(mockCreateOrderReq)
+		r.orderRepo.On("Create", mock.Anything).Return(f.orderResp, nil).Once()
+
+		_, err := usecase.CreateOrder(f.createOrderReq)
 		require.NoError(t, err)
 
 		r.orderRepo.AssertExpectations(t)
 	})
-}
-
-// initNewOrderUsecaseData initializes mock model variables with default values.
-func initNewOrderUsecaseData() {
-	// CreateOrder
-	mockCreateOrderReq = model.CreateOrderReq{}
-	mockOrderRespCreateOrder = model.OrderResp{}
 }
 ```
 
@@ -246,7 +247,7 @@ func initNewOrderUsecaseData() {
 
 ### What to Do Next
 
-1. Fill in real sample values inside `init*Data()` (like `initNewOrderUsecaseData()`).
+1. Fill in real sample values inside each method's `new<Method>Fixture()` (like `newCreateOrderFixture()`).
 2. Replace `mock.Anything` with exact expected values anywhere you want stricter checks.
 3. Add extra `RunTest` blocks for error cases and edge cases.
 4. Run `go test ./tests/...`.
@@ -264,9 +265,9 @@ When `testgen` looks at your constructor parameters, it wires each dependency in
 ### Good to Know
 
 - **Mock constructors**: Supports mockery-style `New<Mock>(t)` (automatically passes `t *testing.T`) and falls back to `new(mocks.<Mock>)`.
-- **Naming pattern**: `*Usecase` becomes `*TestRepo` (e.g., `orderUsecase` → `orderTestRepo`), `New*`/`Initialize*`/`Init*` becomes `Test*` (e.g., `NewOrderUsecase` → `TestOrderUsecase`), and data setup is named `init<Constructor>Data()`.
-- **Smart filtering**: Standard library packages, common frameworks (Fiber, Gin, Echo, GORM, loggers, etc.), and non-model folders (`constants`, `common`, `repository`, `mocks`, `helper`) are skipped when creating `mock*` data variables.
-- **Cross-calling methods**: If one usecase method calls another method on the same usecase, `testgen` generates a reusable `mock<Method>()` helper in that method's test file and reuses it. When the helper has error-returning mock calls (or calls another helper that does), it also generates an optional `mock<Method>Opts` struct with early returns so you can easily inject errors in negative test cases.
+- **Naming pattern**: `*Usecase` becomes `*TestRepo` (e.g., `orderUsecase` → `orderTestRepo`), `New*`/`Initialize*`/`Init*` becomes `Test*` (e.g., `NewOrderUsecase` → `TestOrderUsecase`), and each method's test data lives in `<method>Fixture` + `new<Method>Fixture()`.
+- **Smart filtering**: Standard library packages, common frameworks (Fiber, Gin, Echo, GORM, loggers, etc.), and non-model folders (`constants`, `common`, `repository`, `mocks`, `helper`) are skipped when creating fixture fields.
+- **Cross-calling methods**: If one usecase method calls another method on the same usecase, `testgen` generates a reusable `mock<Method>()` helper in that method's test file and reuses it. When the helper uses fixture data or has error-returning mock calls (or calls another helper that does), it also generates an optional `mock<Method>Opts` struct with `fixture` overrides and/or early-returning error injection.
 
 ## Project Structure
 

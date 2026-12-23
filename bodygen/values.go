@@ -43,20 +43,16 @@ func findMatchingModelVar(ref models.MockTypeRef, methodIdent string, modelVars 
 		return models.ModelVar{}, false
 	}
 
+	var typeMatches []models.ModelVar
 	for _, mv := range modelVars {
-		if mv.MethodName == methodIdent && modelVarMatchesRef(mv, ref) {
-			return mv, true
+		if mv.MethodName != methodIdent {
+			continue
 		}
-	}
 
-	for _, mv := range modelVars {
 		if modelVarMatchesRef(mv, ref) {
 			return mv, true
 		}
-	}
 
-	var typeMatches []models.ModelVar
-	for _, mv := range modelVars {
 		if mv.TypeName == ref.TypeName {
 			typeMatches = append(typeMatches, mv)
 		}
@@ -127,7 +123,7 @@ func typeCodeForRef(ref models.MockTypeRef, targetFile *jen.File) jen.Code {
 	return base
 }
 
-func valueExprForTypeRef(ref models.MockTypeRef, methodIdent string, modelVars []models.ModelVar, targetFile *jen.File) jen.Code {
+func valueExprForTypeRef(ref models.MockTypeRef, methodIdent string, modelVars []models.ModelVar, targetFile *jen.File, usedFixture *bool) jen.Code {
 	if ref.IsError {
 		return jen.Nil()
 	}
@@ -149,6 +145,10 @@ func valueExprForTypeRef(ref models.MockTypeRef, methodIdent string, modelVars [
 	}
 
 	if mv, ok := findMatchingModelVar(ref, methodIdent, modelVars); ok {
+		if usedFixture != nil {
+			*usedFixture = true
+		}
+
 		if mv.ImportPath != "" {
 			if mv.ImportAlias != "" {
 				targetFile.ImportAlias(mv.ImportPath, mv.ImportAlias)
@@ -157,19 +157,20 @@ func valueExprForTypeRef(ref models.MockTypeRef, methodIdent string, modelVars [
 			}
 		}
 
+		fieldExpr := jen.Id("f").Dot(mv.VarName)
 		if ref.IsSlice && ref.IsPtr {
-			return jen.Op("&").Index().Add(baseTypeCodeForRef(ref, targetFile)).Values(jen.Id(mv.VarName))
+			return jen.Op("&").Index().Add(baseTypeCodeForRef(ref, targetFile)).Values(fieldExpr)
 		}
 
 		if ref.IsSlice {
-			return jen.Index().Add(baseTypeCodeForRef(ref, targetFile)).Values(jen.Id(mv.VarName))
+			return jen.Index().Add(baseTypeCodeForRef(ref, targetFile)).Values(fieldExpr)
 		}
 
 		if ref.IsPtr {
-			return jen.Op("&").Id(mv.VarName)
+			return jen.Op("&").Add(fieldExpr)
 		}
 
-		return jen.Id(mv.VarName)
+		return fieldExpr
 	}
 
 	if ref.IsPtr || ref.IsSlice {

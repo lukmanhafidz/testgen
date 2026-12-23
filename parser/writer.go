@@ -16,21 +16,9 @@ func WriteUsecaseTestFile(
 	resultsFunc []jen.Code,
 	usecaseFile *jen.File,
 ) error {
-	var varDefs []jen.Code
 	if len(repo.GlobalMockVars) > 0 {
-		varDefs = append(varDefs, jen.Comment("Mocks"))
+		varDefs := []jen.Code{jen.Comment("Mocks")}
 		varDefs = append(varDefs, repo.GlobalMockVars...)
-	}
-
-	if len(bundle.ModelVars) > 0 {
-		if len(varDefs) > 0 {
-			varDefs = append(varDefs, jen.Line())
-		}
-
-		varDefs = append(varDefs, helper.GenerateMockVars(bundle.ModelVars)...)
-	}
-
-	if len(varDefs) > 0 {
 		usecaseFile.Var().Defs(varDefs...)
 	}
 

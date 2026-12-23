@@ -2,6 +2,8 @@ package helper
 
 import (
 	"bytes"
+	goparser "go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,18 +37,50 @@ func TestListNonTestGoFiles(t *testing.T) {
 	}, got)
 }
 
-func TestGenerateMockVars_GroupedByMethod(t *testing.T) {
+func TestAssignFixtureFieldNames_DeduplicationAndKeywords(t *testing.T) {
 	vars := []models.ModelVar{
-		{VarName: "mockRespB", PkgName: "model", TypeName: "RespB", ModelKey: "model.RespB", MethodName: "CreateOrder"},
-		{VarName: "mockReqA", PkgName: "model", TypeName: "ReqA", ModelKey: "model.ReqA", MethodName: "CreateOrder"},
-		{VarName: "mockGetReq", PkgName: "model", TypeName: "GetReq", ModelKey: "model.GetReq", MethodName: "GetOrder"},
+		{PkgName: "postgre", TypeName: "Invoice", ModelKey: "postgre.Invoice", MethodName: "CreateOrder"},
+		{PkgName: "dto", TypeName: "Invoice", ModelKey: "dto.Invoice", MethodName: "CreateOrder"},
+		{PkgName: "model", TypeName: "Type", ModelKey: "model.Type", MethodName: "CreateOrder"},
+		{PkgName: "postgre", TypeName: "Invoice", ModelKey: "postgre.Invoice", MethodName: "GetOrder"},
+	}
+
+	AssignFixtureFieldNames(vars)
+
+	assert.Equal(t, "postgreInvoice", vars[0].VarName)
+	assert.Equal(t, "invoice", vars[1].VarName)
+	assert.Equal(t, "modelType", vars[2].VarName)
+	assert.Equal(t, "invoice", vars[3].VarName)
+}
+
+func TestBuildFixtureDecls(t *testing.T) {
+	vars := []models.ModelVar{
+		{VarName: "resp", PkgName: "model", TypeName: "Resp", ModelKey: "model.Resp", ImportPath: "example.com/app/model", MethodName: "CreateOrder"},
+		{VarName: "req", PkgName: "model", TypeName: "Req", ModelKey: "model.Req", ImportPath: "example.com/app/model", MethodName: "CreateOrder"},
+		{VarName: "other", PkgName: "model", TypeName: "Other", ModelKey: "model.Other", ImportPath: "example.com/app/model", MethodName: "GetOrder"},
 	}
 
 	f := jen.NewFile("tests")
-	f.Var().Defs(GenerateMockVars(vars)...)
+	decls := BuildFixtureDecls("CreateOrder", vars, f)
+	require.Len(t, decls, 2)
+	for _, d := range decls {
+		f.Add(d)
+	}
+
 	var buf bytes.Buffer
 	require.NoError(t, f.Render(&buf))
 	out := buf.String()
+	_, err := goparser.ParseFile(token.NewFileSet(), "order_test.go", out, goparser.AllErrors)
+	require.NoError(t, err, out)
 
-	assert.Contains(t, out, "// CreateOrder\n\tmockReqA  model.ReqA\n\tmockRespB model.RespB\n\n\t// GetOrder\n\tmockGetReq model.GetReq")
+	assert.Contains(t, out, "// createOrderFixture holds test data for CreateOrder.")
+	assert.Contains(t, out, "type createOrderFixture struct {")
+	assert.Contains(t, out, "req  model.Req")
+	assert.Contains(t, out, "resp model.Resp")
+	assert.Contains(t, out, "// newCreateOrderFixture returns default test data for CreateOrder.")
+	assert.Contains(t, out, "func newCreateOrderFixture() createOrderFixture {")
+	assert.Contains(t, out, "req:  model.Req{}")
+	assert.Contains(t, out, "resp: model.Resp{}")
+	assert.NotContains(t, out, "other")
+	assert.Contains(t, out, "}\n\n// newCreateOrderFixture")
 }

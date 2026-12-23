@@ -95,9 +95,9 @@ func (u *usecase) DoTheJobInquiry(ctx context.Context, req *postgre.PaymentDf) e
 		FileImportsByPath: map[string]map[string]string{"inquiry.go": imports},
 		MergedImports:     imports,
 		ModelVars: []models.ModelVar{
-			{VarName: "mockInvoicesDfDoThe", PkgName: "postgre", TypeName: "InvoicesDf", ImportPath: "example.com/app/models/postgre", MethodName: "DoTheJobInquiry"},
-			{VarName: "mockCheckStatusResponse", PkgName: "adapterdf", TypeName: "CheckStatusResponse", ImportPath: "example.com/app/models/adapterdf", MethodName: "DoTheJobInquiry"},
-			{VarName: "mockPaymentDfDoThe", PkgName: "postgre", TypeName: "PaymentDf", ImportPath: "example.com/app/models/postgre", MethodName: "DoTheJobInquiry"},
+			{VarName: "invoicesDf", PkgName: "postgre", TypeName: "InvoicesDf", ImportPath: "example.com/app/models/postgre", MethodName: "DoTheJobInquiry"},
+			{VarName: "checkStatusResponse", PkgName: "adapterdf", TypeName: "CheckStatusResponse", ImportPath: "example.com/app/models/adapterdf", MethodName: "DoTheJobInquiry"},
+			{VarName: "paymentDf", PkgName: "postgre", TypeName: "PaymentDf", ImportPath: "example.com/app/models/postgre", MethodName: "DoTheJobInquiry"},
 		},
 	}
 	cfg := models.GenConfig{
@@ -167,17 +167,18 @@ func (u *usecase) DoTheJobInquiry(ctx context.Context, req *postgre.PaymentDf) e
 
 	assert.Contains(t, out, "ctx := context.Background()")
 	assert.Contains(t, out, "db, _ := testhelper.MockDBConn(nil, true, false)")
+	assert.Contains(t, out, "f := newDoTheJobInquiryFixture()")
 	assert.Contains(t, out, `mockPostgreRepository.On("FindOneFirstInvoiceDf", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {`)
 	assert.Contains(t, out, "arg := args.Get(1).(*postgre.InvoicesDf)")
-	assert.Contains(t, out, "*arg = mockInvoicesDfDoThe")
-	assert.Contains(t, out, `mockHostAdapterDFInterface.On("CheckStatus", mock.Anything, mock.Anything).Return(mockCheckStatusResponse, nil).Once()`)
+	assert.Contains(t, out, "*arg = f.invoicesDf")
+	assert.Contains(t, out, `mockHostAdapterDFInterface.On("CheckStatus", mock.Anything, mock.Anything).Return(f.checkStatusResponse, nil).Once()`)
 	assert.Contains(t, out, `mockPostgreRepository.On("CreatePaymentDfAuditLog", mock.Anything, mock.Anything).Return(nil).Once()`)
 	assert.Contains(t, out, `mockPostgreRepository.On("Transaction", mock.Anything).Run(func(args mock.Arguments) {`)
 	assert.Contains(t, out, "fn := args.Get(0).(func(tx *gorm.DB) error)")
 	assert.Contains(t, out, "_ = fn(db)")
 	assert.Contains(t, out, `mockPostgreRepository.On("UpdateInvoiceDfTx", mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()`)
 	assert.Contains(t, out, "// TODO: calls u.TransactionSuccessAndSetPaymentToMars(...)")
-	assert.Contains(t, out, "require.NoError(t, usecase.DoTheJobInquiry(ctx, &mockPaymentDfDoThe))")
+	assert.Contains(t, out, "require.NoError(t, usecase.DoTheJobInquiry(ctx, &f.paymentDf))")
 	assert.Contains(t, out, "mockPostgreRepository.AssertExpectations(t)")
 	assert.Contains(t, out, "mockHostAdapterDFInterface.AssertExpectations(t)")
 }
@@ -218,6 +219,7 @@ func (u *approvalUsecase) UpdateStatus() error {
 	stmts := BuildMethodBody("UpdateStatus", bundle, models.GenConfig{}, repo, f)
 	out := renderBody(t, stmts, f)
 
+	assert.NotContains(t, out, "newUpdateStatusFixture")
 	assert.Contains(t, out, `r.approvalRepo.On("FindOne").Return(nil).Once()`)
 	assert.Contains(t, out, "// TODO: calls u.saveSchedulerApproval(...)")
 	assert.NotContains(t, out, "// TODO: calls u.db")
@@ -331,7 +333,7 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 		"payment_test.go": jen.NewFile("tests"),
 	}
 	funcsByOut := map[string][]jen.Code{}
-	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut)
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut, nil)
 
 	require.Len(t, funcsByOut["payment_test.go"], 2)
 	require.Empty(t, funcsByOut["inquiry_test.go"])
@@ -339,8 +341,6 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 		testFiles["payment_test.go"].Add(fn)
 	}
 
-	testFiles["payment_test.go"].Comment("initData initializes mock model variables with default values.")
-	testFiles["payment_test.go"].Func().Id("initData").Params().Block().Line()
 	var helperBuf bytes.Buffer
 	require.NoError(t, testFiles["payment_test.go"].Render(&helperBuf))
 	helperOut := helperBuf.String()
@@ -348,6 +348,7 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	require.NoError(t, err, helperOut)
 	assert.Contains(t, helperOut, "// mockTransactionSuccessAndSetPaymentToMarsOpts configures error injection for mockTransactionSuccessAndSetPaymentToMars.")
 	assert.Contains(t, helperOut, "type mockTransactionSuccessAndSetPaymentToMarsOpts struct {")
+	assert.NotContains(t, helperOut, "fixture ")
 	assert.Contains(t, helperOut, "errSetDfStatus error")
 	assert.Contains(t, helperOut, "// mockTransactionSuccessAndSetPaymentToMars configures mock expectations for TransactionSuccessAndSetPaymentToMars.")
 	assert.Contains(t, helperOut, "func (r *usecaseTestRepo) mockTransactionSuccessAndSetPaymentToMars(opts ...mockTransactionSuccessAndSetPaymentToMarsOpts) bool {")
@@ -356,7 +357,6 @@ func (u *usecase) TransactionSuccessAndSetPaymentToMars(ctx context.Context) err
 	assert.Contains(t, helperOut, `mockHostMarsInterface.On("SetDfStatus", mock.Anything).Return(opt.errSetDfStatus).Once()`)
 	assert.Contains(t, helperOut, "if opt.errSetDfStatus != nil {\n\t\treturn true\n\t}\n\n\treturn false")
 	assert.Contains(t, helperOut, "}\n\n// mockTransactionSuccessAndSetPaymentToMars configures mock expectations")
-	assert.Contains(t, helperOut, "}\n\n// initData initializes mock model variables with default values.")
 	assert.NotContains(t, helperOut, "}\nfunc ")
 	assert.NotContains(t, helperOut, "}\n//")
 }
@@ -426,7 +426,7 @@ func (u *approvalUsecase) saveSchedulerApproval() error {
 	fileOrder := []string{"approval_test.go"}
 	testFiles := map[string]*jen.File{"approval_test.go": jen.NewFile("tests")}
 	funcsByOut := map[string][]jen.Code{}
-	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut)
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut, nil)
 	testFiles["approval_test.go"].Add(funcsByOut["approval_test.go"]...)
 	var buf bytes.Buffer
 	require.NoError(t, testFiles["approval_test.go"].Render(&buf))
@@ -493,7 +493,7 @@ func (u *orderUsecase) helperB(ctx context.Context) error {
 		FileImportsByPath: map[string]map[string]string{"order.go": imports},
 		MergedImports:     imports,
 		ModelVars: []models.ModelVar{
-			{VarName: "mockInvoice", PkgName: "postgre", TypeName: "Invoice", ImportPath: "example.com/app/models/postgre", MethodName: "helperA"},
+			{VarName: "invoice", PkgName: "postgre", TypeName: "Invoice", ImportPath: "example.com/app/models/postgre", ModelKey: "postgre.Invoice", MethodName: "helperA"},
 		},
 	}
 	cfg := models.GenConfig{
@@ -543,7 +543,7 @@ func (u *orderUsecase) helperB(ctx context.Context) error {
 	fileOrder := []string{"order_test.go"}
 	testFiles := map[string]*jen.File{"order_test.go": jen.NewFile("tests")}
 	funcsByOut := map[string][]jen.Code{}
-	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut)
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut, nil)
 	for _, fn := range funcsByOut["order_test.go"] {
 		testFiles["order_test.go"].Add(fn)
 	}
@@ -554,15 +554,21 @@ func (u *orderUsecase) helperB(ctx context.Context) error {
 	_, err := goparser.ParseFile(token.NewFileSet(), "order_test.go", out, goparser.AllErrors)
 	require.NoError(t, err, out)
 
+	assert.Contains(t, out, "type helperAFixture struct {")
+	assert.Contains(t, out, "func newHelperAFixture() helperAFixture {")
 	assert.Contains(t, out, "type mockHelperAOpts struct {")
+	assert.Contains(t, out, "fixture")
+	assert.Contains(t, out, "*helperAFixture")
 	assert.Contains(t, out, "errFindInvoice")
 	assert.Contains(t, out, "errUpdateInvoice")
 	assert.Contains(t, out, "errUpdateInvoice2")
 	assert.Contains(t, out, "helperBOpts")
 	assert.Contains(t, out, "mockHelperBOpts")
 	assert.NotContains(t, out, "errLogMetric")
+	assert.Contains(t, out, "f := newHelperAFixture()")
+	assert.Contains(t, out, "if opt.fixture != nil {\n\t\tf = *opt.fixture\n\t}")
 	assert.Contains(t, out, "if opt.errFindInvoice == nil {")
-	assert.Contains(t, out, "*arg = mockInvoice")
+	assert.Contains(t, out, "*arg = f.invoice")
 	assert.Contains(t, out, `r.orderRepo.On("UpdateInvoice", mock.Anything).Return(opt.errUpdateInvoice).Once()`)
 	assert.Contains(t, out, `r.orderRepo.On("UpdateInvoice", mock.Anything).Return(opt.errUpdateInvoice2).Once()`)
 	assert.Contains(t, out, `r.orderRepo.On("LogMetric", mock.Anything).Once()`)
@@ -625,7 +631,7 @@ func (u *orderUsecase) recordMetric(ctx context.Context) {
 	fileOrder := []string{"order_test.go"}
 	testFiles := map[string]*jen.File{"order_test.go": jen.NewFile("tests")}
 	funcsByOut := map[string][]jen.Code{}
-	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut)
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut, nil)
 	require.Len(t, funcsByOut["order_test.go"], 1)
 	testFiles["order_test.go"].Add(funcsByOut["order_test.go"]...)
 
@@ -637,4 +643,127 @@ func (u *orderUsecase) recordMetric(ctx context.Context) {
 	assert.NotContains(t, out, "Opts")
 	assert.Contains(t, out, "func (r *orderTestRepo) mockRecordMetric() {")
 	assert.Contains(t, out, `r.orderRepo.On("LogMetric", mock.Anything).Once()`)
+}
+
+func TestPlan_HelperWithFixtureOnly_NoBoolReturn(t *testing.T) {
+	src := `package usecase
+import (
+	"context"
+	"example.com/app/models/postgre"
+)
+type orderUsecase struct {
+	orderRepo any
+}
+func (u *orderUsecase) ProcessOrder(ctx context.Context) {
+	u.parentHelper(ctx)
+}
+func (u *orderUsecase) parentHelper(ctx context.Context) {
+	u.loadOrder(ctx)
+}
+func (u *orderUsecase) loadOrder(ctx context.Context) postgre.Order {
+	return u.orderRepo.LoadOrder(ctx)
+}
+`
+	procFn, st, imports := parseSnippetFunc(t, src, "ProcessOrder")
+	parentFn, _, _ := parseSnippetFunc(t, src, "parentHelper")
+	loadFn, _, _ := parseSnippetFunc(t, src, "loadOrder")
+
+	bundle := &models.UsecaseBundle{
+		FilePaths:  []string{"order.go"},
+		StructType: st,
+		StructName: "orderTestRepo",
+		MethodDecls: map[string]*ast.FuncDecl{
+			"ProcessOrder": procFn,
+			"parentHelper": parentFn,
+			"loadOrder":    loadFn,
+		},
+		MethodToFile: map[string]string{
+			"ProcessOrder": "order.go",
+			"parentHelper": "order.go",
+			"loadOrder":    "order.go",
+		},
+		FileImportsByPath: map[string]map[string]string{"order.go": imports},
+		MergedImports:     imports,
+		ModelVars: []models.ModelVar{
+			{VarName: "order", PkgName: "postgre", TypeName: "Order", ImportPath: "example.com/app/models/postgre", ModelKey: "postgre.Order", MethodName: "loadOrder"},
+		},
+	}
+	repo := &models.RepoMetadata{
+		MockBindings: map[string]models.MockBinding{
+			"orderRepo": {
+				VarExpr: "r.orderRepo",
+				IsField: true,
+				Methods: map[string]models.MockMethodSig{
+					"LoadOrder": {
+						Name:    "LoadOrder",
+						Params:  []models.MockTypeRef{{IsContext: true}},
+						Results: []models.MockTypeRef{{PkgName: "postgre", TypeName: "Order", ImportPath: "example.com/app/models/postgre"}},
+					},
+				},
+			},
+		},
+	}
+
+	plan := Analyze(bundle, models.GenConfig{UsecasePkg: "usecase"}, repo)
+	fileOrder := []string{"order_test.go"}
+	testFiles := map[string]*jen.File{"order_test.go": jen.NewFile("tests")}
+	funcsByOut := map[string][]jen.Code{}
+	plan.AppendHelperFuncs(&fileOrder, testFiles, funcsByOut, nil)
+	for _, fn := range funcsByOut["order_test.go"] {
+		testFiles["order_test.go"].Add(fn)
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, testFiles["order_test.go"].Render(&buf))
+	out := buf.String()
+	_, err := goparser.ParseFile(token.NewFileSet(), "order_test.go", out, goparser.AllErrors)
+	require.NoError(t, err, out)
+
+	assert.Contains(t, out, "type loadOrderFixture struct {")
+	assert.Contains(t, out, "type mockLoadOrderOpts struct {")
+	assert.Contains(t, out, "fixture *loadOrderFixture")
+	assert.Contains(t, out, "func (r *orderTestRepo) mockLoadOrder(opts ...mockLoadOrderOpts) {")
+	assert.NotContains(t, out, "mockLoadOrder(opts ...mockLoadOrderOpts) bool")
+	assert.Contains(t, out, `r.orderRepo.On("LoadOrder", mock.Anything).Return(f.order).Once()`)
+	assert.Contains(t, out, "func (r *orderTestRepo) mockParentHelper(opts ...mockParentHelperOpts) {")
+	assert.Contains(t, out, "\tr.mockLoadOrder(opt.loadOrderOpts)")
+	assert.NotContains(t, out, "if r.mockLoadOrder")
+}
+
+func TestBuildMethodBody_UnusedModelVars_DoesNotEmitUnusedFixture(t *testing.T) {
+	src := `package usecase
+type orderUsecase struct {
+	orderRepo any
+}
+func (u *orderUsecase) Ping() error {
+	return u.orderRepo.Ping()
+}
+`
+	fn, st, imports := parseSnippetFunc(t, src, "Ping")
+	bundle := &models.UsecaseBundle{
+		StructType:        st,
+		MethodDecls:       map[string]*ast.FuncDecl{"Ping": fn},
+		MethodToFile:      map[string]string{"Ping": "order.go"},
+		FileImportsByPath: map[string]map[string]string{"order.go": imports},
+		MergedImports:     imports,
+		ModelVars: []models.ModelVar{
+			{VarName: "unusedModel", PkgName: "model", TypeName: "UnusedModel", ModelKey: "model.UnusedModel", MethodName: "Ping"},
+		},
+	}
+	repo := &models.RepoMetadata{
+		MockBindings: map[string]models.MockBinding{
+			"orderRepo": {
+				VarExpr: "r.orderRepo",
+				IsField: true,
+				Methods: map[string]models.MockMethodSig{
+					"Ping": {Name: "Ping", Results: []models.MockTypeRef{{IsError: true}}},
+				},
+			},
+		},
+	}
+
+	f := jen.NewFile("tests")
+	out := renderBody(t, BuildMethodBody("Ping", bundle, models.GenConfig{}, repo, f), f)
+	assert.NotContains(t, out, "newPingFixture")
+	assert.Contains(t, out, `r.orderRepo.On("Ping").Return(nil).Once()`)
 }
